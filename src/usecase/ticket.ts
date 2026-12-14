@@ -176,5 +176,9 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     }
   }
 
-  return { openPicker, getProjectPage, beginSelection, submitModal };
+  function closeForm(id: string, owner: FormOwner) {
+    if (findSession(id, owner)) openForms.delete(id);
+  }
+
+  return { openPicker, getProjectPage, beginSelection, submitModal, closeForm };
 }

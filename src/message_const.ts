@@ -22,7 +22,8 @@ export const ticketMessages = {
   invalidSubject: (maxLength: number) =>
     `${ticketCommand} を実行し、チケット名を 1〜${maxLength} 文字で入力してください。`,
   created: (id: number, url: string) => `チケット #${id} を作成しました。\n<${url}>`,
-  continueCreating: "同じプロジェクトで続けて作成",
+  continueCreating: "続けて作成",
+  finishCreating: "作成",
   creationFailed: `チケットの作成に失敗しました。${contactAdmin}`,
   creationUncertain: `チケットの作成に失敗した可能性があります。${checkRedmine}`,
   resultUnavailable: `チケット作成の結果を表示できませんでした。${checkRedmine}`,

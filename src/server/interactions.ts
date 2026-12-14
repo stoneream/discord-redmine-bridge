@@ -28,6 +28,7 @@ const SUBJECT_FIELD = "subject";
 const MODAL_PREFIX = "redmine-issue:";
 const PROJECT_PICKER_PREFIX = "redmine-project:";
 const PROJECT_PAGE_PREFIX = "redmine-page:";
+const FINISH_PREFIX = "redmine-finish:";
 // Discord allows 40 components: a heading, up to 18 rows with one button each, and three for pagination.
 const PROJECTS_PER_PAGE = 18;
 const MAX_BUTTON_LABEL_LENGTH = 80;
@@ -172,6 +173,11 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     return interaction.update(projectPicker(id, page));
   }
 
+  function finishForm(interaction: ButtonInteraction) {
+    tickets.closeForm(interaction.customId.slice(FINISH_PREFIX.length), formOwner(interaction));
+    return interaction.update({ components: [] });
+  }
+
   async function submitForm(interaction: ModalSubmitInteraction) {
     const [id, ...nonceParts] = interaction.customId.slice(MODAL_PREFIX.length).split(":");
     const result = await tickets.submitModal(id, formOwner(interaction), nonceParts.join(":"), {
@@ -192,9 +198,13 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
         .setCustomId(`${PROJECT_PICKER_PREFIX}${id}:${projectId}`)
         .setStyle(ButtonStyle.Primary)
         .setLabel(ticketMessages.continueCreating);
+      const finishButton = new ButtonBuilder()
+        .setCustomId(`${FINISH_PREFIX}${id}`)
+        .setStyle(ButtonStyle.Secondary)
+        .setLabel(ticketMessages.finishCreating);
       return interaction.editReply({
         content: ticketMessages.created(issue.id, issue.url),
-        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(continueButton)],
+        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(continueButton, finishButton)],
       });
     }
 
@@ -228,6 +238,7 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     if (interaction.isButton()) {
       if (interaction.customId.startsWith(PROJECT_PICKER_PREFIX)) return selectProject(interaction);
       if (interaction.customId.startsWith(PROJECT_PAGE_PREFIX)) return changeProjectPage(interaction);
+      if (interaction.customId.startsWith(FINISH_PREFIX)) return finishForm(interaction);
     }
     if (interaction.isModalSubmit() && interaction.customId.startsWith(MODAL_PREFIX)) {
       return submitForm(interaction);
