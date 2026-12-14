@@ -21,6 +21,7 @@ import {
   createTicketUseCase,
   MAX_SUBJECT_LENGTH,
   type ProjectPage,
+  type ProjectSelection,
   type RedmineOperations,
 } from "../usecase/ticket.ts";
 
@@ -28,6 +29,7 @@ const SUBJECT_FIELD = "subject";
 const MODAL_PREFIX = "redmine-issue:";
 const PROJECT_PICKER_PREFIX = "redmine-project:";
 const PROJECT_PAGE_PREFIX = "redmine-page:";
+const CONTINUE_PREFIX = "redmine-continue:";
 const FINISH_PREFIX = "redmine-finish:";
 // Discord allows 40 components: a heading, up to 18 rows with one button each, and three for pagination.
 const PROJECTS_PER_PAGE = 18;
@@ -128,7 +130,19 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
   async function selectProject(interaction: ButtonInteraction) {
     const [id, projectId, extra] = interaction.customId.slice(PROJECT_PICKER_PREFIX.length).split(":");
     if (!id || !projectId || extra !== undefined) return replyPrivately(interaction, ticketMessages.invalidForm);
-    const selection = tickets.beginSelection(id, formOwner(interaction), interaction.id, projectId);
+    return showTicketModal(
+      interaction,
+      id,
+      tickets.beginSelection(id, formOwner(interaction), interaction.id, projectId),
+    );
+  }
+
+  async function continueCreating(interaction: ButtonInteraction) {
+    const id = interaction.customId.slice(CONTINUE_PREFIX.length);
+    return showTicketModal(interaction, id, tickets.beginContinuation(id, formOwner(interaction), interaction.id));
+  }
+
+  async function showTicketModal(interaction: ButtonInteraction, id: string, selection: ProjectSelection) {
     if (selection.kind === "invalid") return replyPrivately(interaction, ticketMessages.invalidForm);
     if (selection.kind === "duplicate") return;
     if (selection.kind === "busy") return replyPrivately(interaction, ticketMessages.formBusy);
@@ -195,7 +209,7 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
       const { issue } = result;
       logger.info({ interactionId: interaction.id, projectId, issueId: issue.id }, logMessages.ticketCreated);
       const continueButton = new ButtonBuilder()
-        .setCustomId(`${PROJECT_PICKER_PREFIX}${id}:${projectId}`)
+        .setCustomId(`${CONTINUE_PREFIX}${id}`)
         .setStyle(ButtonStyle.Primary)
         .setLabel(ticketMessages.continueCreating);
       const finishButton = new ButtonBuilder()
@@ -238,6 +252,7 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     if (interaction.isButton()) {
       if (interaction.customId.startsWith(PROJECT_PICKER_PREFIX)) return selectProject(interaction);
       if (interaction.customId.startsWith(PROJECT_PAGE_PREFIX)) return changeProjectPage(interaction);
+      if (interaction.customId.startsWith(CONTINUE_PREFIX)) return continueCreating(interaction);
       if (interaction.customId.startsWith(FINISH_PREFIX)) return finishForm(interaction);
     }
     if (interaction.isModalSubmit() && interaction.customId.startsWith(MODAL_PREFIX)) {

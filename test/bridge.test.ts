@@ -561,7 +561,9 @@ test("explains what to do when ticket creation is rejected or cannot be confirme
     const modal = await openTicketModal(handle);
     const submit = modalSubmission("submit-form", modal.custom_id, "テスト");
     await handle(submit.asDiscordEvent());
-    const reply = submit.editReply.mock.calls[0].arguments[0].content ?? "";
+    const response = submit.editReply.mock.calls[0].arguments[0];
+    assert.equal(response.components, undefined);
+    const reply = response.content ?? "";
     assert.match(reply, expected);
     assert.match(reply, /サーバーの管理者にお問い合わせください。/);
   }
@@ -741,13 +743,24 @@ test("creates tickets one after another until the form is finished", async (t) =
   assert.ok(finishButton.type === ComponentType.Button && "custom_id" in finishButton);
   assert.equal(continueButton.label, ticketMessages.continueCreating);
   assert.equal(finishButton.label, ticketMessages.finishCreating);
-  assert.equal(continueButton.custom_id, secondProject.custom_id);
+
+  // After the first ticket, the picker closes and only the same project can be continued.
+  const closedPage = buttonPress("closed-page", "redmine-page:continuous:0");
+  await handle(closedPage.asDiscordEvent());
+  assert.equal(closedPage.update.mock.callCount(), 0);
+  assert.match(closedPage.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+  for (const project of [firstProject, secondProject]) {
+    const closed = buttonPress(`closed-picker-${project.custom_id}`, project.custom_id);
+    await handle(closed.asDiscordEvent());
+    assert.equal(closed.showModal.mock.callCount(), 0);
+    assert.match(closed.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+  }
 
   const replay = modalSubmission("replay", first.modal.custom_id);
   await handle(replay.asDiscordEvent());
   assert.match(replay.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
 
-  // Each creation extends the picker beyond the lifetime of the original command.
+  // Each creation extends the form beyond the lifetime of the original command.
   t.mock.timers.tick(9 * 60_000);
   const another = buttonPress("another-user", continueButton.custom_id);
   another.user.id = "another-user";
@@ -757,14 +770,14 @@ test("creates tickets one after another until the form is finished", async (t) =
   assert.match(second.result.content ?? "", /#82 を作成しました。/);
 
   t.mock.timers.tick(9 * 60_000);
-  const third = await submitFrom(buttonPress("third", firstProject.custom_id), "三件目");
+  const third = await submitFrom(buttonPress("third", continueButton.custom_id), "三件目");
   assert.match(third.result.content ?? "", /#83 を作成しました。/);
   assert.deepEqual(
     createIssue.mock.calls.map(({ arguments: args }) => args),
     [
       ["2", "一件目"],
       ["2", "二件目"],
-      ["1", "三件目"],
+      ["2", "三件目"],
     ],
   );
 
@@ -778,12 +791,10 @@ test("creates tickets one after another until the form is finished", async (t) =
   const finish = buttonPress("finish", finishButton.custom_id);
   await handle(finish.asDiscordEvent());
   assert.deepEqual(finish.update.mock.calls[0].arguments, [{ components: [] }]);
-  for (const customId of [continueButton.custom_id, firstProject.custom_id]) {
-    const closed = buttonPress(`closed-${customId}`, customId);
-    await handle(closed.asDiscordEvent());
-    assert.equal(closed.showModal.mock.callCount(), 0);
-    assert.match(closed.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
-  }
+  const closed = buttonPress("closed", continueButton.custom_id);
+  await handle(closed.asDiscordEvent());
+  assert.equal(closed.showModal.mock.callCount(), 0);
+  assert.match(closed.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
   assert.equal(createIssue.mock.callCount(), 3);
 });
 
