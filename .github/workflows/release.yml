@@ -30,9 +30,54 @@ jobs:
     permissions:
       contents: read
 
+  version:
+    name: Reserve the release tag
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.reserve.outputs.tag }}
+    steps:
+      - name: Create the next YYYY.MM.DD.N tag
+        id: reserve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The date is taken in Japan time; N counts releases made on that date, from 0.
+          date=$(TZ=Asia/Tokyo date +%Y.%m.%d)
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$date." --jq '.[].ref')
+          next=0
+          while read -r ref; do
+            if [[ "$ref" =~ ^refs/tags/"$date"\.(0|[1-9][0-9]*)$ ]]; then
+              n=${BASH_REMATCH[1]}
+              if (( n >= next )); then
+                next=$((n + 1))
+              fi
+            fi
+          done <<< "$refs"
+
+          # Creating the ref fails if it already exists, so two runs never share a tag.
+          for attempt in 1 2 3 4 5; do
+            tag="$date.$next"
+            if output=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" 2>&1); then
+              printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+              printf 'Reserved tag %s for commit %s.\n' "$tag" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [[ "$output" != *"Reference already exists"* ]]; then
+              printf '%s\n' "$output" >&2
+              exit 1
+            fi
+            next=$((next + 1))
+          done
+          echo "::error::Could not reserve a release tag for $date."
+          exit 1
+
   image:
     name: Build and push image
-    needs: checks
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,11 +96,13 @@ jobs:
 
       - name: Set image name and tag
         id: metadata
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
         run: |
-          timestamp=$(date -u +%Y%m%dT%H%M%SZ)
+          : "${RELEASE_TAG:?Missing release tag}"
           {
             printf 'image=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}"
-            printf 'tag=v%s-%s-%s\n' "$timestamp" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'tag=%s\n' "$RELEASE_TAG"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
@@ -145,7 +192,7 @@ jobs:
 
           gh release create "$RELEASE_TAG" "$archive" \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
+            --verify-tag \
             --title "$RELEASE_TAG" \
             --draft \
             --generate-notes \
