@@ -8,6 +8,7 @@ const MAX_OPEN_FORMS = 1000;
 const MAX_CONCURRENT_CREATES = 10;
 
 export type RedmineOperations = Pick<RedmineClient, "loadProjects" | "createIssue">;
+type Issue = Awaited<ReturnType<RedmineOperations["createIssue"]>>;
 
 interface FormOwner {
   userId: string;
@@ -23,7 +24,9 @@ interface OpenModal {
 
 interface FormSession extends FormOwner {
   projects: RedmineProject[];
-  pickerExpiresAt: number;
+  expiresAt: number;
+  // Set once a ticket is created: the picker closes and only this project can be continued.
+  continuedProjectId?: string;
   modal?: OpenModal;
   openingModal?: boolean;
 }
@@ -40,7 +43,7 @@ type OpenPickerResult =
   | { kind: "empty" }
   | { kind: "busy" };
 
-type ProjectSelection =
+export type ProjectSelection =
   | { kind: "ready"; nonce: string; finish: (delivered: boolean) => void }
   | { kind: "invalid" }
   | { kind: "duplicate" }
@@ -50,7 +53,12 @@ type SubmissionResult =
   | { kind: "invalidForm" }
   | { kind: "invalidSubject" }
   | { kind: "busy" }
-  | { kind: "created"; projectId: string; issue: Awaited<ReturnType<RedmineOperations["createIssue"]>> }
+  | {
+      kind: "created";
+      projectId: string;
+      issue: Issue;
+      continuable: boolean;
+    }
   | { kind: "rejected" | "uncertain"; projectId: string; subject: string; error: RedmineError };
 
 export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage: number) {
@@ -72,9 +80,14 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     if (session?.userId === owner.userId && session.channelId === owner.channelId) return session;
   }
 
-  function findPicker(id: string, owner: FormOwner) {
+  function findActiveSession(id: string, owner: FormOwner) {
     const session = findSession(id, owner);
-    if (session && session.pickerExpiresAt > Date.now()) return session;
+    if (session && session.expiresAt > Date.now()) return session;
+  }
+
+  function findPicker(id: string, owner: FormOwner) {
+    const session = findActiveSession(id, owner);
+    if (session?.continuedProjectId === undefined) return session;
   }
 
   async function openPicker(id: string, owner: FormOwner): Promise<OpenPickerResult> {
@@ -93,12 +106,12 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
 
     const now = Date.now();
     for (const [formId, session] of openForms) {
-      if (session.pickerExpiresAt <= now && (session.modal?.expiresAt ?? 0) <= now) openForms.delete(formId);
+      if (session.expiresAt <= now && (session.modal?.expiresAt ?? 0) <= now) openForms.delete(formId);
     }
     if (openForms.size >= MAX_OPEN_FORMS || openForms.has(id)) return { kind: "busy" };
 
     const page = projectPage(projects, 0);
-    const session: FormSession = { ...owner, projects, pickerExpiresAt: now + FORM_LIFETIME_MS };
+    const session: FormSession = { ...owner, projects, expiresAt: now + FORM_LIFETIME_MS };
     openForms.set(id, session);
     return {
       kind: "ready",
@@ -122,6 +135,16 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     if (!session?.projects.some((project) => project.id === projectId)) {
       return { kind: "invalid" };
     }
+    return beginModal(session, triggerId, projectId);
+  }
+
+  function beginContinuation(id: string, owner: FormOwner, triggerId: string): ProjectSelection {
+    const session = findActiveSession(id, owner);
+    if (session?.continuedProjectId === undefined) return { kind: "invalid" };
+    return beginModal(session, triggerId, session.continuedProjectId);
+  }
+
+  function beginModal(session: FormSession, triggerId: string, projectId: string): ProjectSelection {
     if (session.modal?.triggerId === triggerId) return { kind: "duplicate" };
     if (session.openingModal) return { kind: "busy" };
 
@@ -143,13 +166,39 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     id: string,
     owner: FormOwner,
     nonce: string,
-    { readSubject, acknowledge }: { readSubject: () => string | undefined; acknowledge: () => Promise<unknown> },
+    {
+      readSubject,
+      readContinuous,
+      acknowledge,
+    }: { readSubject: () => string | undefined; readContinuous: () => boolean; acknowledge: () => Promise<unknown> },
   ): Promise<SubmissionResult> {
-    const modal = findSession(id, owner)?.modal;
-    if (!modal || modal.nonce !== nonce || modal.expiresAt <= Date.now()) return { kind: "invalidForm" };
+    const session = findSession(id, owner);
+    const modal = session?.modal;
+    const now = Date.now();
+    if (!session || !modal || modal.nonce !== nonce || modal.expiresAt <= now) return { kind: "invalidForm" };
 
-    openForms.delete(id);
+    session.modal = undefined;
     const { projectId } = modal;
+    session.continuedProjectId = projectId;
+    session.expiresAt = now + FORM_LIFETIME_MS;
+    let continuable = false;
+    try {
+      const continuous = readContinuous();
+      const result = await createFromModal(projectId, readSubject, acknowledge);
+      if (result.kind !== "created") return result;
+      continuable = continuous;
+      return { ...result, continuable };
+    } finally {
+      // Keep the session only while the result offers to continue with the same project.
+      if (!continuable && openForms.get(id) === session) openForms.delete(id);
+    }
+  }
+
+  async function createFromModal(
+    projectId: string,
+    readSubject: () => string | undefined,
+    acknowledge: () => Promise<unknown>,
+  ): Promise<Exclude<SubmissionResult, { kind: "created" }> | { kind: "created"; projectId: string; issue: Issue }> {
     const subject = readSubject()?.trim();
     if (!subject || [...subject].length > MAX_SUBJECT_LENGTH || /[\r\n]/.test(subject)) {
       return { kind: "invalidSubject" };
@@ -172,5 +221,5 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     }
   }
 
-  return { openPicker, getProjectPage, beginSelection, submitModal };
+  return { openPicker, getProjectPage, beginSelection, beginContinuation, submitModal };
 }

@@ -135,7 +135,7 @@ function discordInteraction(kind: "command" | "button" | "modal", id: string) {
     commandName: "ticket",
     customId: "",
     deferred: false,
-    fields: { getTextInputValue: () => "" },
+    fields: { getTextInputValue: () => "", getRadioGroup: (): string | null => null },
     isChatInputCommand: () => kind === "command",
     isButton: () => kind === "button",
     isModalSubmit: () => kind === "modal",
@@ -152,10 +152,10 @@ function discordInteraction(kind: "command" | "button" | "modal", id: string) {
   return Object.assign(interaction, { asDiscordEvent: () => interaction as unknown as Interaction });
 }
 
-function modalSubmission(id: string, customId: string, subject = "起票テスト") {
+function modalSubmission(id: string, customId: string, subject = "起票テスト", mode = "single") {
   const submit = discordInteraction("modal", id);
   submit.customId = customId;
-  submit.fields = { getTextInputValue: () => subject };
+  submit.fields = { getTextInputValue: () => subject, getRadioGroup: () => mode };
   return submit;
 }
 
@@ -316,10 +316,19 @@ test("fetches fresh project pages on command and submits a modal exactly once", 
   const modal = await select.showModal.mock.calls[0].result;
   assert.ok(modal);
   const { custom_id: customId, components } = modal;
-  assert.equal(components.length, 1);
-  const [subject] = components;
+  assert.equal(components.length, 2);
+  const [subject, mode] = components;
   assert.ok("component" in subject && subject.component.type === ComponentType.TextInput);
   assert.partialDeepStrictEqual(subject.component, { required: true, min_length: 1, max_length: 255 });
+  assert.ok("component" in mode && mode.component.type === ComponentType.RadioGroup);
+  assert.equal(mode.label, ticketMessages.modeLabel);
+  assert.deepEqual(
+    mode.component.options.map(({ label, default: selected }) => [label, selected]),
+    [
+      [ticketMessages.singleMode, true],
+      [ticketMessages.continuousMode, false],
+    ],
+  );
   const submit = modalSubmission("submit", customId, " 起票テスト ");
 
   submit.user.id = "another-user";
@@ -514,6 +523,7 @@ test("consumes a modal once even while its acknowledgement is pending", async ()
   const pendingAcknowledgement = Promise.withResolvers<void>();
   const form = {
     readSubject: mock.fn(() => " 起票テスト "),
+    readContinuous: () => false,
     acknowledge: mock.fn(() => pendingAcknowledgement.promise),
   };
   const submit = () => tickets.submitModal("picker", owner, selection.nonce, form);
@@ -521,7 +531,7 @@ test("consumes a modal once even while its acknowledgement is pending", async ()
   assert.equal(createIssue.mock.callCount(), 0);
   assert.deepEqual(await submit(), { kind: "invalidForm" });
   pendingAcknowledgement.resolve();
-  assert.deepEqual(await first, { kind: "created", projectId: "1", issue });
+  assert.deepEqual(await first, { kind: "created", projectId: "1", issue, continuable: false });
   assert.deepEqual(await submit(), { kind: "invalidForm" });
 
   assert.equal(form.readSubject.mock.callCount(), 1);
@@ -559,12 +569,47 @@ test("explains what to do when ticket creation is rejected or cannot be confirme
       },
     });
     const modal = await openTicketModal(handle);
-    const submit = modalSubmission("submit-form", modal.custom_id, "テスト");
+    const submit = modalSubmission("submit-form", modal.custom_id, "テスト", "continuous");
     await handle(submit.asDiscordEvent());
-    const reply = submit.editReply.mock.calls[0].arguments[0].content ?? "";
+    const response = submit.editReply.mock.calls[0].arguments[0];
+    assert.equal(response.components, undefined);
+    const reply = response.content ?? "";
     assert.match(reply, expected);
     assert.match(reply, /サーバーの管理者にお問い合わせください。/);
+
+    // A failed creation closes the form even when continuous mode was chosen.
+    const continuation = buttonPress("continue-after-failure", "redmine-continue:open-ticket");
+    await handle(continuation.asDiscordEvent());
+    assert.equal(continuation.showModal.mock.callCount(), 0);
+    assert.match(continuation.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
   }
+});
+
+test("closes the form when the creation mode cannot be read", async () => {
+  const createIssue = mock.fn(async () => assert.fail("An unreadable submission must not create an issue"));
+  const tickets = createTicketUseCase(
+    { loadProjects: async () => [{ id: "1", name: "プロジェクト" }], createIssue },
+    25,
+  );
+  const owner = { userId: "owner", channelId: "channel" };
+  assert.equal((await tickets.openPicker("picker", owner)).kind, "ready");
+  const selection = tickets.beginSelection("picker", owner, "select", "1");
+  assert.equal(selection.kind, "ready");
+  selection.finish(true);
+
+  await assert.rejects(
+    tickets.submitModal("picker", owner, selection.nonce, {
+      readSubject: () => "起票テスト",
+      readContinuous: () => {
+        throw new Error("The creation mode field is missing");
+      },
+      acknowledge: async () => {},
+    }),
+    /creation mode field is missing/,
+  );
+  assert.equal(createIssue.mock.callCount(), 0);
+  assert.deepEqual(tickets.beginContinuation("picker", owner, "continue"), { kind: "invalid" });
+  assert.equal(tickets.getProjectPage("picker", owner, 0), undefined);
 });
 
 test("places 18 projects in individual rows on one page and opens the selected project", async (t) => {
@@ -700,6 +745,98 @@ test("reopens a modal from the project picker and accepts only the latest submis
     [["1", "起票テスト"]],
   );
   assert.match(replay.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+});
+
+test("continues creating tickets for the same project while continuous mode is chosen", async (t) => {
+  t.mock.method(logger, "info", () => {});
+  t.mock.timers.enable({ apis: ["Date"] });
+  let issueId = 80;
+  const createIssue = mock.fn(async (_projectId: string, _subject: string) => {
+    issueId += 1;
+    return { id: issueId, url: new URL(`issues/${issueId}`, baseUrl).href };
+  });
+  const handle = createInteractionHandler({
+    guildId,
+    redmine: {
+      loadProjects: async () => [
+        { id: "1", name: "プロジェクト 1" },
+        { id: "2", name: "プロジェクト 2" },
+      ],
+      createIssue,
+    },
+  });
+  const [firstProject, secondProject] = await openProjectPicker(handle, "continuous");
+
+  async function submitFrom(press: ReturnType<typeof buttonPress>, subject: string, mode: string) {
+    await handle(press.asDiscordEvent());
+    const modal = await press.showModal.mock.calls[0].result;
+    assert.ok(modal);
+    const submit = modalSubmission(`${press.id}-submit`, modal.custom_id, subject, mode);
+    await handle(submit.asDiscordEvent());
+    return { modal, result: submit.editReply.mock.calls[0].arguments[0] };
+  }
+
+  function selectedMode(modal: Awaited<ReturnType<typeof submitFrom>>["modal"]) {
+    const field = modal.components[1];
+    assert.ok("component" in field && field.component.type === ComponentType.RadioGroup);
+    return field.component.options.find((option) => option.default)?.value;
+  }
+
+  t.mock.timers.tick(9 * 60_000);
+  const first = await submitFrom(buttonPress("first", secondProject.custom_id), "一件目", "continuous");
+  assert.equal(selectedMode(first.modal), "single");
+  assert.match(first.result.content ?? "", /#81 を作成しました。/);
+  const row = messageComponent(first.result, 0);
+  assert.equal(row.type, ComponentType.ActionRow);
+  assert.equal(row.components.length, 1);
+  const [continueButton] = row.components;
+  assert.ok(continueButton.type === ComponentType.Button && "custom_id" in continueButton);
+  assert.equal(continueButton.label, ticketMessages.continueCreating);
+
+  // After the first ticket, the picker closes and only the same project can be continued.
+  const closedPage = buttonPress("closed-page", "redmine-page:continuous:0");
+  await handle(closedPage.asDiscordEvent());
+  assert.equal(closedPage.update.mock.callCount(), 0);
+  assert.match(closedPage.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+  for (const project of [firstProject, secondProject]) {
+    const closed = buttonPress(`closed-picker-${project.custom_id}`, project.custom_id);
+    await handle(closed.asDiscordEvent());
+    assert.equal(closed.showModal.mock.callCount(), 0);
+    assert.match(closed.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+  }
+
+  const replay = modalSubmission("replay", first.modal.custom_id, "一件目", "continuous");
+  await handle(replay.asDiscordEvent());
+  assert.match(replay.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+
+  // Each creation extends the form beyond the lifetime of the original command.
+  t.mock.timers.tick(9 * 60_000);
+  const another = buttonPress("another-user", continueButton.custom_id);
+  another.user.id = "another-user";
+  await handle(another.asDiscordEvent());
+  assert.equal(another.showModal.mock.callCount(), 0);
+  const second = await submitFrom(buttonPress("second", continueButton.custom_id), "二件目", "continuous");
+  assert.equal(selectedMode(second.modal), "continuous");
+  assert.match(second.result.content ?? "", /#82 を作成しました。/);
+  assert.equal(second.result.components?.length, 1);
+
+  t.mock.timers.tick(9 * 60_000);
+  const third = await submitFrom(buttonPress("third", continueButton.custom_id), "三件目", "single");
+  assert.match(third.result.content ?? "", /#83 を作成しました。/);
+  assert.deepEqual(third.result.components, []);
+  assert.deepEqual(
+    createIssue.mock.calls.map(({ arguments: args }) => args),
+    [
+      ["2", "一件目"],
+      ["2", "二件目"],
+      ["2", "三件目"],
+    ],
+  );
+
+  const closed = buttonPress("closed", continueButton.custom_id);
+  await handle(closed.asDiscordEvent());
+  assert.equal(closed.showModal.mock.callCount(), 0);
+  assert.match(closed.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
 });
 
 test("rejects an expired modal before contacting Redmine", async (t) => {

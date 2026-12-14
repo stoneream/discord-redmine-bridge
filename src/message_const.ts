@@ -10,6 +10,10 @@ export const ticketMessages = {
   commandDescription: "チケットを作成します",
   formTitle: "チケットの作成",
   subjectLabel: "チケット名",
+  modeLabel: "作成方法",
+  singleMode: "作成",
+  continuousMode: "連続作成",
+  continuousModeDescription: "作成後に同じプロジェクトのチケットを続けて作成します",
   previousPage: "前へ",
   nextPage: "次へ",
   selectProject: "起票するプロジェクトを選択してください。",
@@ -22,6 +26,7 @@ export const ticketMessages = {
   invalidSubject: (maxLength: number) =>
     `${ticketCommand} を実行し、チケット名を 1〜${maxLength} 文字で入力してください。`,
   created: (id: number, url: string) => `チケット #${id} を作成しました。\n<${url}>`,
+  continueCreating: "続けて作成",
   creationFailed: `チケットの作成に失敗しました。${contactAdmin}`,
   creationUncertain: `チケットの作成に失敗した可能性があります。${checkRedmine}`,
   resultUnavailable: `チケット作成の結果を表示できませんでした。${checkRedmine}`,
