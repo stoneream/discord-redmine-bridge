@@ -569,14 +569,47 @@ test("explains what to do when ticket creation is rejected or cannot be confirme
       },
     });
     const modal = await openTicketModal(handle);
-    const submit = modalSubmission("submit-form", modal.custom_id, "テスト");
+    const submit = modalSubmission("submit-form", modal.custom_id, "テスト", "continuous");
     await handle(submit.asDiscordEvent());
     const response = submit.editReply.mock.calls[0].arguments[0];
     assert.equal(response.components, undefined);
     const reply = response.content ?? "";
     assert.match(reply, expected);
     assert.match(reply, /サーバーの管理者にお問い合わせください。/);
+
+    // A failed creation closes the form even when continuous mode was chosen.
+    const continuation = buttonPress("continue-after-failure", "redmine-continue:open-ticket");
+    await handle(continuation.asDiscordEvent());
+    assert.equal(continuation.showModal.mock.callCount(), 0);
+    assert.match(continuation.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
   }
+});
+
+test("closes the form when the creation mode cannot be read", async () => {
+  const createIssue = mock.fn(async () => assert.fail("An unreadable submission must not create an issue"));
+  const tickets = createTicketUseCase(
+    { loadProjects: async () => [{ id: "1", name: "プロジェクト" }], createIssue },
+    25,
+  );
+  const owner = { userId: "owner", channelId: "channel" };
+  assert.equal((await tickets.openPicker("picker", owner)).kind, "ready");
+  const selection = tickets.beginSelection("picker", owner, "select", "1");
+  assert.equal(selection.kind, "ready");
+  selection.finish(true);
+
+  await assert.rejects(
+    tickets.submitModal("picker", owner, selection.nonce, {
+      readSubject: () => "起票テスト",
+      readContinuous: () => {
+        throw new Error("The creation mode field is missing");
+      },
+      acknowledge: async () => {},
+    }),
+    /creation mode field is missing/,
+  );
+  assert.equal(createIssue.mock.callCount(), 0);
+  assert.deepEqual(tickets.beginContinuation("picker", owner, "continue"), { kind: "invalid" });
+  assert.equal(tickets.getProjectPage("picker", owner, 0), undefined);
 });
 
 test("places 18 projects in individual rows on one page and opens the selected project", async (t) => {

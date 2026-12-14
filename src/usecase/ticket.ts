@@ -181,9 +181,9 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     const { projectId } = modal;
     session.continuedProjectId = projectId;
     session.expiresAt = now + FORM_LIFETIME_MS;
-    const continuous = readContinuous();
     let continuable = false;
     try {
+      const continuous = readContinuous();
       const result = await createFromModal(projectId, readSubject, acknowledge);
       if (result.kind !== "created") return result;
       continuable = continuous;
