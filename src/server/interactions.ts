@@ -185,32 +185,37 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     if (result.kind === "busy") return replyPrivately(interaction, ticketMessages.formBusy);
 
     const { projectId } = result;
-    let content: string;
     if (result.kind === "created") {
       const { issue } = result;
       logger.info({ interactionId: interaction.id, projectId, issueId: issue.id }, logMessages.ticketCreated);
-      content = ticketMessages.created(issue.id, issue.url);
-    } else {
-      const { error, subject } = result;
-      const validationErrors = error.validationErrors?.map((message) =>
-        redactLogText(message, subject, interaction.token)
-          .trim()
-          .slice(0, MAX_VALIDATION_MESSAGE_LENGTH)
-          .replace(/[\uD800-\uDBFF]$/u, ""),
-      );
-      logger.error(
-        {
-          interactionId: interaction.id,
-          projectId,
-          status: error.status,
-          detail: error.message,
-          validationErrors,
-        },
-        logMessages.ticketCreationFailed,
-      );
-      content = result.kind === "rejected" ? ticketMessages.creationFailed : ticketMessages.creationUncertain;
+      const continueButton = new ButtonBuilder()
+        .setCustomId(`${PROJECT_PICKER_PREFIX}${id}:${projectId}`)
+        .setStyle(ButtonStyle.Primary)
+        .setLabel(ticketMessages.continueCreating);
+      return interaction.editReply({
+        content: ticketMessages.created(issue.id, issue.url),
+        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(continueButton)],
+      });
     }
 
+    const { error, subject } = result;
+    const validationErrors = error.validationErrors?.map((message) =>
+      redactLogText(message, subject, interaction.token)
+        .trim()
+        .slice(0, MAX_VALIDATION_MESSAGE_LENGTH)
+        .replace(/[\uD800-\uDBFF]$/u, ""),
+    );
+    logger.error(
+      {
+        interactionId: interaction.id,
+        projectId,
+        status: error.status,
+        detail: error.message,
+        validationErrors,
+      },
+      logMessages.ticketCreationFailed,
+    );
+    const content = result.kind === "rejected" ? ticketMessages.creationFailed : ticketMessages.creationUncertain;
     await interaction.editReply({ content });
   }
 

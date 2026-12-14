@@ -145,10 +145,14 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     nonce: string,
     { readSubject, acknowledge }: { readSubject: () => string | undefined; acknowledge: () => Promise<unknown> },
   ): Promise<SubmissionResult> {
-    const modal = findSession(id, owner)?.modal;
-    if (!modal || modal.nonce !== nonce || modal.expiresAt <= Date.now()) return { kind: "invalidForm" };
+    const session = findSession(id, owner);
+    const modal = session?.modal;
+    const now = Date.now();
+    if (!session || !modal || modal.nonce !== nonce || modal.expiresAt <= now) return { kind: "invalidForm" };
 
-    openForms.delete(id);
+    // Consume only the modal so the same picker can be used to create the next ticket.
+    session.modal = undefined;
+    session.pickerExpiresAt = now + FORM_LIFETIME_MS;
     const { projectId } = modal;
     const subject = readSubject()?.trim();
     if (!subject || [...subject].length > MAX_SUBJECT_LENGTH || /[\r\n]/.test(subject)) {

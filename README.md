@@ -35,6 +35,8 @@ Redmine の管理画面で REST API を有効にします。
 ### 使い方
 
 `/ticket` コマンドから、プロジェクトの選択・チケット名を入力することでチケットを作成することができます。
+作成後に表示される「同じプロジェクトで続けて作成」ボタン、または最初に表示されたプロジェクト一覧から、`/ticket` を実行し直さずに続けてチケットを作成できます。  
+フォームは最後の作成から 10 分間利用できます。
 
 [![Discord Redmine Bridge (Usage)](https://img.youtube.com/vi/DFXAxKRgWk4/0.jpg)](https://www.youtube.com/watch?v=DFXAxKRgWk4)
 

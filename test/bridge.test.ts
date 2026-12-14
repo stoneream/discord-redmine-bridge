@@ -702,6 +702,77 @@ test("reopens a modal from the project picker and accepts only the latest submis
   assert.match(replay.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
 });
 
+test("creates tickets one after another from the result and the original picker", async (t) => {
+  t.mock.method(logger, "info", () => {});
+  t.mock.timers.enable({ apis: ["Date"] });
+  let issueId = 80;
+  const createIssue = mock.fn(async (_projectId: string, _subject: string) => {
+    issueId += 1;
+    return { id: issueId, url: new URL(`issues/${issueId}`, baseUrl).href };
+  });
+  const handle = createInteractionHandler({
+    guildId,
+    redmine: {
+      loadProjects: async () => [
+        { id: "1", name: "プロジェクト 1" },
+        { id: "2", name: "プロジェクト 2" },
+      ],
+      createIssue,
+    },
+  });
+  const [firstProject, secondProject] = await openProjectPicker(handle, "continuous");
+
+  async function submitFrom(press: ReturnType<typeof buttonPress>, subject: string) {
+    await handle(press.asDiscordEvent());
+    const modal = await press.showModal.mock.calls[0].result;
+    assert.ok(modal);
+    const submit = modalSubmission(`${press.id}-submit`, modal.custom_id, subject);
+    await handle(submit.asDiscordEvent());
+    return { modal, result: submit.editReply.mock.calls[0].arguments[0] };
+  }
+
+  t.mock.timers.tick(9 * 60_000);
+  const first = await submitFrom(buttonPress("first", secondProject.custom_id), "一件目");
+  assert.match(first.result.content ?? "", /#81 を作成しました。/);
+  const row = messageComponent(first.result, 0);
+  assert.equal(row.type, ComponentType.ActionRow);
+  const [continueButton] = row.components;
+  assert.ok(continueButton.type === ComponentType.Button && "custom_id" in continueButton);
+  assert.equal(continueButton.label, ticketMessages.continueCreating);
+  assert.equal(continueButton.custom_id, secondProject.custom_id);
+
+  const replay = modalSubmission("replay", first.modal.custom_id);
+  await handle(replay.asDiscordEvent());
+  assert.match(replay.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+
+  // Each creation extends the picker beyond the lifetime of the original command.
+  t.mock.timers.tick(9 * 60_000);
+  const another = buttonPress("another-user", continueButton.custom_id);
+  another.user.id = "another-user";
+  await handle(another.asDiscordEvent());
+  assert.equal(another.showModal.mock.callCount(), 0);
+  const second = await submitFrom(buttonPress("second", continueButton.custom_id), "二件目");
+  assert.match(second.result.content ?? "", /#82 を作成しました。/);
+
+  t.mock.timers.tick(9 * 60_000);
+  const third = await submitFrom(buttonPress("third", firstProject.custom_id), "三件目");
+  assert.match(third.result.content ?? "", /#83 を作成しました。/);
+  assert.deepEqual(
+    createIssue.mock.calls.map(({ arguments: args }) => args),
+    [
+      ["2", "一件目"],
+      ["2", "二件目"],
+      ["1", "三件目"],
+    ],
+  );
+
+  t.mock.timers.tick(10 * 60_000);
+  const expired = buttonPress("expired", continueButton.custom_id);
+  await handle(expired.asDiscordEvent());
+  assert.equal(expired.showModal.mock.callCount(), 0);
+  assert.match(expired.reply.mock.calls[0].arguments[0].content ?? "", /このフォームは使用できません/);
+});
+
 test("rejects an expired modal before contacting Redmine", async (t) => {
   t.mock.timers.enable({ apis: ["Date"] });
   const createIssue = mock.fn(async () => assert.fail("An expired modal must not create an issue"));
