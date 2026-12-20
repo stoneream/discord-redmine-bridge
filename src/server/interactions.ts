@@ -5,8 +5,6 @@ import {
   LabelBuilder,
   MessageFlags,
   ModalBuilder,
-  RadioGroupBuilder,
-  RadioGroupOptionBuilder,
   SlashCommandBuilder,
   TextDisplayBuilder,
   TextInputBuilder,
@@ -28,9 +26,6 @@ import {
 } from "../usecase/ticket.ts";
 
 const SUBJECT_FIELD = "subject";
-const MODE_FIELD = "mode";
-const CONTINUOUS_MODE = "continuous";
-const SINGLE_MODE = "single";
 const MODAL_PREFIX = "redmine-issue:";
 const PROJECT_PICKER_PREFIX = "redmine-project:";
 const PROJECT_PAGE_PREFIX = "redmine-page:";
@@ -58,32 +53,18 @@ function projectButton(pickerId: string, { id, name }: ProjectPage["projects"][n
     .setLabel(label + suffix);
 }
 
-function buildModal(customId: string, continuing: boolean) {
+function buildModal(customId: string) {
   const subjectInput = new TextInputBuilder()
     .setCustomId(SUBJECT_FIELD)
     .setStyle(TextInputStyle.Short)
     .setRequired(true)
     .setMinLength(1)
     .setMaxLength(MAX_SUBJECT_LENGTH);
-  const modeInput = new RadioGroupBuilder()
-    .setCustomId(MODE_FIELD)
-    .setRequired(true)
-    .addOptions(
-      new RadioGroupOptionBuilder().setValue(SINGLE_MODE).setLabel(ticketMessages.singleMode).setDefault(!continuing),
-      new RadioGroupOptionBuilder()
-        .setValue(CONTINUOUS_MODE)
-        .setLabel(ticketMessages.continuousMode)
-        .setDescription(ticketMessages.continuousModeDescription)
-        .setDefault(continuing),
-    );
 
   return new ModalBuilder()
     .setCustomId(customId)
     .setTitle(ticketMessages.formTitle)
-    .addLabelComponents(
-      new LabelBuilder().setLabel(ticketMessages.subjectLabel).setTextInputComponent(subjectInput),
-      new LabelBuilder().setLabel(ticketMessages.modeLabel).setRadioGroupComponent(modeInput),
-    );
+    .addLabelComponents(new LabelBuilder().setLabel(ticketMessages.subjectLabel).setTextInputComponent(subjectInput));
 }
 
 function projectPicker(id: string, { projects, index, pageCount }: ProjectPage) {
@@ -149,21 +130,16 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     const [id, projectId, extra] = interaction.customId.slice(PROJECT_PICKER_PREFIX.length).split(":");
     if (!id || !projectId || extra !== undefined) return replyPrivately(interaction, ticketMessages.invalidForm);
     const selection = tickets.beginSelection(id, formOwner(interaction), interaction.id, projectId);
-    return showTicketModal(interaction, id, selection, false);
+    return showTicketModal(interaction, id, selection);
   }
 
   async function continueCreating(interaction: ButtonInteraction) {
     const id = interaction.customId.slice(CONTINUE_PREFIX.length);
     const selection = tickets.beginContinuation(id, formOwner(interaction), interaction.id);
-    return showTicketModal(interaction, id, selection, true);
+    return showTicketModal(interaction, id, selection);
   }
 
-  async function showTicketModal(
-    interaction: ButtonInteraction,
-    id: string,
-    selection: ProjectSelection,
-    continuing: boolean,
-  ) {
+  async function showTicketModal(interaction: ButtonInteraction, id: string, selection: ProjectSelection) {
     if (selection.kind === "invalid") return replyPrivately(interaction, ticketMessages.invalidForm);
     if (selection.kind === "duplicate") return;
     if (selection.kind === "busy") return replyPrivately(interaction, ticketMessages.formBusy);
@@ -171,7 +147,7 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     const customId = `${MODAL_PREFIX}${id}:${selection.nonce}`;
     let delivered = false;
     try {
-      await interaction.showModal(buildModal(customId, continuing));
+      await interaction.showModal(buildModal(customId));
       delivered = true;
     } finally {
       selection.finish(delivered);
@@ -212,7 +188,6 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
     const [id, ...nonceParts] = interaction.customId.slice(MODAL_PREFIX.length).split(":");
     const result = await tickets.submitModal(id, formOwner(interaction), nonceParts.join(":"), {
       readSubject: () => interaction.fields.getTextInputValue(SUBJECT_FIELD),
-      readContinuous: () => interaction.fields.getRadioGroup(MODE_FIELD) === CONTINUOUS_MODE,
       acknowledge: () => interaction.deferReply({ flags: MessageFlags.Ephemeral }),
     });
     if (result.kind === "invalidForm") return replyPrivately(interaction, ticketMessages.invalidForm);
@@ -231,7 +206,7 @@ export function createInteractionHandler({ guildId, redmine }: { guildId: string
         .setLabel(ticketMessages.continueCreating);
       return interaction.editReply({
         content: ticketMessages.created(issue.id, issue.url),
-        components: result.continuable ? [new ActionRowBuilder<ButtonBuilder>().addComponents(continueButton)] : [],
+        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(continueButton)],
       });
     }
 
