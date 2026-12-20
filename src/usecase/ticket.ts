@@ -53,12 +53,7 @@ type SubmissionResult =
   | { kind: "invalidForm" }
   | { kind: "invalidSubject" }
   | { kind: "busy" }
-  | {
-      kind: "created";
-      projectId: string;
-      issue: Issue;
-      continuable: boolean;
-    }
+  | { kind: "created"; projectId: string; issue: Issue }
   | { kind: "rejected" | "uncertain"; projectId: string; subject: string; error: RedmineError };
 
 export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage: number) {
@@ -166,11 +161,7 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     id: string,
     owner: FormOwner,
     nonce: string,
-    {
-      readSubject,
-      readContinuous,
-      acknowledge,
-    }: { readSubject: () => string | undefined; readContinuous: () => boolean; acknowledge: () => Promise<unknown> },
+    { readSubject, acknowledge }: { readSubject: () => string | undefined; acknowledge: () => Promise<unknown> },
   ): Promise<SubmissionResult> {
     const session = findSession(id, owner);
     const modal = session?.modal;
@@ -181,16 +172,14 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     const { projectId } = modal;
     session.continuedProjectId = projectId;
     session.expiresAt = now + FORM_LIFETIME_MS;
-    let continuable = false;
+    let created = false;
     try {
-      const continuous = readContinuous();
       const result = await createFromModal(projectId, readSubject, acknowledge);
-      if (result.kind !== "created") return result;
-      continuable = continuous;
-      return { ...result, continuable };
+      created = result.kind === "created";
+      return result;
     } finally {
-      // Keep the session only while the result offers to continue with the same project.
-      if (!continuable && openForms.get(id) === session) openForms.delete(id);
+      // Keep the session only after a creation, so that the result can offer to continue with the same project.
+      if (!created && openForms.get(id) === session) openForms.delete(id);
     }
   }
 
@@ -198,7 +187,7 @@ export function createTicketUseCase(redmine: RedmineOperations, projectsPerPage:
     projectId: string,
     readSubject: () => string | undefined,
     acknowledge: () => Promise<unknown>,
-  ): Promise<Exclude<SubmissionResult, { kind: "created" }> | { kind: "created"; projectId: string; issue: Issue }> {
+  ): Promise<SubmissionResult> {
     const subject = readSubject()?.trim();
     if (!subject || [...subject].length > MAX_SUBJECT_LENGTH || /[\r\n]/.test(subject)) {
       return { kind: "invalidSubject" };
