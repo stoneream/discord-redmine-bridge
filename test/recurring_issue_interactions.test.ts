@@ -17,6 +17,7 @@ import {
   createRecurringIssueInteractionHandler,
   isRecurringIssueInteraction,
   recurringCommand,
+  recurringListCommand,
 } from "../src/server/recurring_issue_interactions.ts";
 import { MAX_FORM_PROJECTS, MAX_RECURRING_ISSUES } from "../src/usecase/recurring_issue.ts";
 import { FakeRecurringIssueStore } from "./fake_recurring_issue_store.ts";
@@ -33,15 +34,14 @@ type Kind = "command" | "button" | "select" | "modal";
 type Response = InteractionReplyOptions | InteractionEditReplyOptions | InteractionUpdateOptions;
 type Handle = (interaction: Interaction) => Promise<void>;
 
-function fakeInteraction(kind: Kind, id: string, customId = "", subcommand = "list") {
+function fakeInteraction(kind: Kind, id: string, customId = "", commandName = recurringListCommand.name) {
   const interaction = {
     id,
     guildId: "123456789012345678",
     channelId: "channel",
     user: { id: "4242" },
     token: "test-interaction-token",
-    commandName: recurringCommand.name,
-    options: { getSubcommand: () => subcommand },
+    commandName,
     customId,
     values: [] as string[],
     deferred: false,
@@ -118,9 +118,9 @@ async function openList(handle: Handle, id = "command-1") {
   return command.editReply.mock.calls[0].arguments[0];
 }
 
-/** Runs `/recurring-ticket add` and returns the modal it shows. */
+/** Runs `/recurring-ticket` and returns the modal it shows. */
 async function openForm(handle: Handle, id = "add-1", userId = "4242") {
-  const command = fakeInteraction("command", id, "", "add");
+  const command = fakeInteraction("command", id, "", recurringCommand.name);
   command.user = { id: userId };
   await handle(command.asDiscordEvent());
   assert.equal(command.deferReply.mock.callCount(), 0, "a modal must be the first response");
@@ -161,11 +161,14 @@ function result(submit: ReturnType<typeof submission>) {
 const weekly = { project: "5", subject: "  週次レビュー  ", schedule: "WEEKLY_1", dayOfMonth: "", hourOfDay: "9" };
 
 test("routes only its own command and components to the recurring ticket handler", () => {
-  const definition = recurringCommand.toJSON();
-  assert.equal(definition.name, "recurring-ticket");
-  assert.deepEqual(
-    definition.options?.map((option) => option.name),
-    ["add", "list"],
+  for (const definition of [recurringCommand.toJSON(), recurringListCommand.toJSON()]) {
+    assert.deepEqual(definition.options, [], `${definition.name} takes no options or subcommands`);
+  }
+  assert.equal(recurringCommand.name, "recurring-ticket");
+  assert.equal(recurringListCommand.name, "recurring-ticket-list");
+  assert.equal(
+    isRecurringIssueInteraction(fakeInteraction("command", "0", "", recurringCommand.name).asDiscordEvent()),
+    true,
   );
   assert.equal(isRecurringIssueInteraction(fakeInteraction("command", "1").asDiscordEvent()), true);
   const ticketCommand = fakeInteraction("command", "2");
@@ -357,7 +360,7 @@ test("refuses to open or accept a form at the limit", async () => {
   assert.equal(text(result(submit)), recurringMessages.full(MAX_RECURRING_ISSUES));
   assert.equal(store.rows.size, MAX_RECURRING_ISSUES);
 
-  const command = fakeInteraction("command", "add-2", "", "add");
+  const command = fakeInteraction("command", "add-2", "", recurringCommand.name);
   await handle(command.asDiscordEvent());
   assert.equal(command.showModal.mock.callCount(), 0);
   assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.full(MAX_RECURRING_ISSUES));
@@ -431,7 +434,7 @@ test("stops waiting for Redmine after 2 seconds so that the modal still meets Di
   // A stale list is used when a fresh one is late.
   t.mock.timers.tick(60_000);
   loadProjects.mock.mockImplementation(() => new Promise<RedmineProject[]>(() => {}));
-  const late = fakeInteraction("command", "add-2", "", "add");
+  const late = fakeInteraction("command", "add-2", "", recurringCommand.name);
   const handling = handle(late.asDiscordEvent());
   await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(2000);
@@ -441,7 +444,7 @@ test("stops waiting for Redmine after 2 seconds so that the modal still meets Di
   // Without any list, the user is told to try again.
   const empty = setup();
   empty.loadProjects.mock.mockImplementation(() => new Promise<RedmineProject[]>(() => {}));
-  const command = fakeInteraction("command", "add-3", "", "add");
+  const command = fakeInteraction("command", "add-3", "", recurringCommand.name);
   const waiting = empty.handle(command.asDiscordEvent());
   await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(2000);
@@ -456,7 +459,7 @@ test("explains that the form cannot list more projects than a select menu holds"
     name: `P${index}`,
   }));
   const { handle } = setup(many);
-  const command = fakeInteraction("command", "add-1", "", "add");
+  const command = fakeInteraction("command", "add-1", "", recurringCommand.name);
   await handle(command.asDiscordEvent());
   assert.equal(command.showModal.mock.callCount(), 0);
   assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.tooManyProjects(MAX_FORM_PROJECTS));

@@ -20,7 +20,12 @@ import {
   type StringSelectMenuInteraction,
 } from "discord.js";
 import { logger, reportDiscordError } from "../logger.ts";
-import { logMessages, RECURRING_COMMAND_NAME, recurringMessages } from "../message_const.ts";
+import {
+  logMessages,
+  RECURRING_COMMAND_NAME,
+  RECURRING_LIST_COMMAND_NAME,
+  recurringMessages,
+} from "../message_const.ts";
 import { DAY_OF_WEEK_NAMES, describeRecurrence, formatLocalDateTime, nextOccurrence } from "../recurrence.ts";
 import type { RedmineClient, RedmineProject } from "../redmine.ts";
 import type { RecurringIssue, RecurringIssueStore } from "../recurring_issue_repository.ts";
@@ -43,8 +48,6 @@ const RETRY_PREFIX = `${PREFIX}retry:`;
 const DELETE_SELECT_ID = `${PREFIX}delete`;
 const DELETE_CONFIRM_PREFIX = `${PREFIX}delete-confirm:`;
 const DELETE_CANCEL_ID = `${PREFIX}delete-cancel`;
-const ADD_SUBCOMMAND = "add";
-const LIST_SUBCOMMAND = "list";
 
 const FIELDS = {
   project: "project",
@@ -61,9 +64,11 @@ const OPTION_TEXT_LENGTH = 100;
 
 export const recurringCommand = new SlashCommandBuilder()
   .setName(RECURRING_COMMAND_NAME)
-  .setDescription(recurringMessages.commandDescription)
-  .addSubcommand((subcommand) => subcommand.setName(ADD_SUBCOMMAND).setDescription(recurringMessages.addDescription))
-  .addSubcommand((subcommand) => subcommand.setName(LIST_SUBCOMMAND).setDescription(recurringMessages.listDescription));
+  .setDescription(recurringMessages.commandDescription);
+
+export const recurringListCommand = new SlashCommandBuilder()
+  .setName(RECURRING_LIST_COMMAND_NAME)
+  .setDescription(recurringMessages.listCommandDescription);
 
 function entryText(
   issue: Pick<RecurringIssue, "subject" | "projectName" | "recurrence">,
@@ -229,7 +234,9 @@ async function respondWithFailure(interaction: RepliableInteraction, error: unkn
 }
 
 export function isRecurringIssueInteraction(interaction: Interaction) {
-  if (interaction.isChatInputCommand()) return interaction.commandName === recurringCommand.name;
+  if (interaction.isChatInputCommand()) {
+    return interaction.commandName === recurringCommand.name || interaction.commandName === recurringListCommand.name;
+  }
   if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) {
     return interaction.customId.startsWith(PREFIX);
   }
@@ -388,8 +395,9 @@ export function createRecurringIssueInteractionHandler({
 
   async function dispatch(interaction: Interaction) {
     if (interaction.isChatInputCommand()) {
-      if (interaction.options.getSubcommand() === ADD_SUBCOMMAND) return openForm(interaction);
-      return showList(interaction);
+      if (interaction.commandName === recurringCommand.name) return openForm(interaction);
+      if (interaction.commandName === recurringListCommand.name) return showList(interaction);
+      return;
     }
     if (interaction.isButton()) {
       const { customId } = interaction;

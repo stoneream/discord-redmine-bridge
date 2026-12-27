@@ -1,5 +1,6 @@
 export const TICKET_COMMAND_NAME = "ticket";
 export const RECURRING_COMMAND_NAME = "recurring-ticket";
+export const RECURRING_LIST_COMMAND_NAME = "recurring-ticket-list";
 
 const ticketCommand = `\`/${TICKET_COMMAND_NAME}\``;
 const recurringCommand = `\`/${RECURRING_COMMAND_NAME}\``;
@@ -31,9 +32,8 @@ export const ticketMessages = {
 };
 
 export const recurringMessages = {
-  commandDescription: "定期チケットを登録・表示します",
-  addDescription: "定期チケットを登録します",
-  listDescription: "登録済みの定期チケットを表示・削除します",
+  commandDescription: "定期チケットを登録します",
+  listCommandDescription: "登録済みの定期チケットを表示・削除します",
   listHeading: (count: number, max: number, timeZone: string) =>
     `定期チケット（${count}/${max} 件、時刻は ${timeZone}）`,
   more: (count: number) => `ほか ${count} 件（削除メニューから確認できます）`,
@@ -76,7 +76,7 @@ export const recurringMessages = {
   tooManyProjects: (max: number) =>
     `選択できるプロジェクトが ${max} 件を超えているため、登録フォームを表示できません。${contactAdmin}`,
   formBusy: `定期チケットの登録が混み合っています。時間をおいてから再度お試しください。${contactAdminIfPersistent}`,
-  invalidForm: `このフォームは使用できません。${recurringCommand} の add を実行し、再度お試しください。${contactAdminIfPersistent}`,
+  invalidForm: `このフォームは使用できません。${recurringCommand} を実行し、再度お試しください。${contactAdminIfPersistent}`,
   registrationFailed: `定期チケットを登録できませんでした。${contactAdmin}`,
   operationFailed: `定期チケットを操作できませんでした。${contactAdmin}`,
 };
@@ -87,7 +87,7 @@ export const logMessages = {
   operationFailed: "チケット作成中に問題が発生しました。",
   replyFailed: "結果を表示できませんでした。",
   discordError: "Discord Bot の動作中に問題が発生しました。",
-  ready: `/${TICKET_COMMAND_NAME} と /${RECURRING_COMMAND_NAME} の受付を開始しました。`,
+  ready: `/${TICKET_COMMAND_NAME}、/${RECURRING_COMMAND_NAME}、/${RECURRING_LIST_COMMAND_NAME} の受付を開始しました。`,
   registrationFailed: `Discord サーバーにコマンドを登録できませんでした。Bot の追加先と DISCORD_GUILD_ID の設定を確認してください。`,
   databaseUnavailable:
     "データベースの recurring_issue テーブルを読めませんでした。DB_ で始まる環境変数の設定と、Flyway のマイグレーションが適用済みかを確認してください。",

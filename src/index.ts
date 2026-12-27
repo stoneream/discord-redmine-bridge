@@ -9,6 +9,7 @@ import {
   createRecurringIssueInteractionHandler,
   isRecurringIssueInteraction,
   recurringCommand,
+  recurringListCommand,
 } from "./server/recurring_issue_interactions.ts";
 import { createRecurringIssueScheduler, logRecurringIssueEvent } from "./usecase/recurring_issue_scheduler.ts";
 
@@ -116,7 +117,7 @@ async function start() {
       return;
     }
     try {
-      await readyClient.application.commands.set([command, recurringCommand], config.guildId);
+      await readyClient.application.commands.set([command, recurringCommand, recurringListCommand], config.guildId);
     } catch (error) {
       reportDiscordError(logMessages.registrationFailed, error);
       await stop(1);
