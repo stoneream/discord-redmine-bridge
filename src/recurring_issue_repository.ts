@@ -127,6 +127,10 @@ export function createDatabasePool(config: DatabaseConfig) {
     dateStrings: true,
     supportBigNumbers: true,
     enableKeepAlive: true,
+    // MySQL 8.4 authenticates with caching_sha2_password, which needs the server's RSA public key for the first
+    // connection after the server starts. As with the Flyway settings (allowPublicKeyRetrieval=true&useSSL=false),
+    // the key is fetched over the private Docker network instead of requiring TLS.
+    allowPublicKeyRetrieval: true,
   });
 }
 
