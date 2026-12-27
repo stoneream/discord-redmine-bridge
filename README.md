@@ -62,7 +62,7 @@ flyway -url="jdbc:mysql://<ホスト>:3306/discord_redmine_bridge?allowPublicKey
 
 ### 使い方
 
-`/ticket` コマンドから、プロジェクトの選択・チケット名を入力することでチケットを作成することができます。
+`/ticket` コマンドから、プロジェクトの選択・チケット名を入力することでチケットを作成できます。
 
 [![Discord Redmine Bridge (Usage)](https://img.youtube.com/vi/DFXAxKRgWk4/0.jpg)](https://www.youtube.com/watch?v=DFXAxKRgWk4)
 
@@ -138,3 +138,21 @@ mise run tbls-doc
 | `mise run tbls-doc` | 開発用データベースから `tbls/schema/` を生成 |
 
 - [tbls](https://github.com/k1LoW/tbls)
+
+### ドキュメントのチェック
+
+Markdown の文章は textlint で、リンク切れは lychee でチェックします。  
+`docs/` は常体、`README.md` は敬体で書き、それぞれの文体でチェックします。  
+
+```sh
+mise run doc-install
+mise run doc-lint
+mise run doc-link-check
+```
+
+| コマンド | 内容 |
+| --- | --- |
+| `mise run doc-install` | textlint の依存をインストール |
+| `mise run doc-lint` | Markdown を textlint でチェック |
+| `mise run doc-lint-fix` | textlint の指摘のうち自動で直せるものを修正 |
+| `mise run doc-link-check` | Markdown のリンク切れを lychee でチェック |

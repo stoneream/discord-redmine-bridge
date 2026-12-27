@@ -1,6 +1,8 @@
 [tools]
 node = "26"
 pnpm = "12.15.0"
+# Markdown のリンク切れチェック
+lychee = "0.24.2"
 
 [tasks]
 dev = "mise exec -E dev -- pnpm dev"
@@ -75,3 +77,22 @@ docker run --rm \
   ghcr.io/k1low/tbls:v1.95.0 \
   doc --config /work/tbls/tbls.yml --force --rm-dist
 '''
+
+[tasks.doc-install]
+description = "ドキュメント lint の依存をインストール"
+dir = "doc-lint"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.doc-lint]
+description = "Markdown を textlint でチェック(設定は doc-lint/.textlintrc.json と doc-lint/.textlintrc.readme.json)"
+dir = "doc-lint"
+run = "pnpm run lint"
+
+[tasks.doc-lint-fix]
+description = "Markdown の textlint の指摘のうち自動で直せるものを修正"
+dir = "doc-lint"
+run = "pnpm run lint:fix"
+
+[tasks.doc-link-check]
+description = "Markdown のリンク切れを lychee で確認(設定は doc-lint/lychee.toml)"
+run = "lychee --config doc-lint/lychee.toml --no-progress ."

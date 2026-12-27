@@ -1,0 +1,21 @@
+{
+  "name": "discord-redmine-bridge-doc-lint",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Document lint for discord-redmine-bridge.",
+  "scripts": {
+    "lint": "textlint \"../**/*.md\" && textlint --config .textlintrc.readme.json --ignore-path /dev/null ../README.md",
+    "lint:fix": "textlint --fix \"../**/*.md\" && textlint --fix --config .textlintrc.readme.json --ignore-path /dev/null ../README.md"
+  },
+  "packageManager": "pnpm@12.15.0",
+  "devDependencies": {
+    "@textlint-ja/textlint-rule-no-dropping-i": "3.0.1",
+    "@textlint-ja/textlint-rule-preset-ai-writing": "1.7.2",
+    "textlint": "16.1.4",
+    "textlint-filter-rule-comments": "1.3.0",
+    "textlint-filter-rule-node-types": "1.1.0",
+    "textlint-rule-no-mixed-zenkaku-and-hankaku-alphabet": "1.0.1",
+    "textlint-rule-preset-ai-words-ja": "1.2.1",
+    "textlint-rule-preset-ja-technical-writing": "12.1.0"
+  }
+}
