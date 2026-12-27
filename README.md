@@ -27,21 +27,8 @@ Redmine の管理画面で REST API を有効にします。
 ### データベースの設定
 
 定期チケットは MySQL 8.4 に保存します。  
-他のサービスと共用する MySQL インスタンスでも使えるよう、この Bot 専用のデータベースとユーザーを作成してください。  
 Bot はテーブルを作成しません。起動前に `db/migration/` のマイグレーションを Flyway で適用してください。  
 テーブルを読めない場合、Bot は起動時にエラーを出力して終了します。  
-
-```sql
-CREATE DATABASE IF NOT EXISTS `discord_redmine_bridge` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'discord_redmine_bridge'@'%' IDENTIFIED BY '<パスワード>';
-GRANT ALL PRIVILEGES ON `discord_redmine_bridge`.* TO 'discord_redmine_bridge'@'%';
-```
-
-```sh
-flyway -url="jdbc:mysql://<ホスト>:3306/discord_redmine_bridge?allowPublicKeyRetrieval=true&useSSL=false" \
-  -user=discord_redmine_bridge -password=<パスワード> \
-  -locations=filesystem:db/migration migrate
-```
 
 - [Flyway](https://documentation.red-gate.com/fd)
 
