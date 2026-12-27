@@ -1,6 +1,8 @@
-import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
+import { Kysely, MysqlDialect, type Selectable, type Updateable } from "kysely";
+import { createPool } from "mysql2";
 import type { DatabaseConfig } from "./config.ts";
-import { isFrequency, isValidRecurrence, type Recurrence } from "./recurrence.ts";
+import type { DB, RecurringIssue as RecurringIssueTable } from "./db_types.ts";
+import { isValidRecurrence, type Recurrence } from "./recurrence.ts";
 
 const CONNECTION_LIMIT = 4;
 const CONNECT_TIMEOUT_MS = 10_000;
@@ -44,6 +46,8 @@ export interface RecurringIssueStore {
 
 export class RecurringIssueDataError extends Error {}
 
+export type Database = Kysely<DB>;
+
 const COLUMNS = [
   "id",
   "redmine_project_id",
@@ -57,7 +61,9 @@ const COLUMNS = [
   "last_scheduled_at",
   "last_issue_id",
   "lock_version",
-].join(", ");
+] as const;
+
+type Row = Pick<Selectable<RecurringIssueTable>, (typeof COLUMNS)[number]>;
 
 // DATETIME columns hold UTC and are read and written as "YYYY-MM-DD HH:MM:SS" strings, independent of time zones.
 function toDatabaseDateTime(instant: Temporal.Instant) {
@@ -68,58 +74,45 @@ function toDatabaseDateTime(instant: Temporal.Instant) {
     .replace("T", " ");
 }
 
-function fromDatabaseDateTime(value: unknown) {
+function fromDatabaseDateTime(value: string) {
   try {
-    if (typeof value === "string") {
-      return Temporal.PlainDateTime.from(value.replace(" ", "T")).toZonedDateTime("UTC").toInstant();
-    }
+    return Temporal.PlainDateTime.from(value.replace(" ", "T")).toZonedDateTime("UTC").toInstant();
   } catch {
-    // Reported below.
+    throw new RecurringIssueDataError("日時の値が不正です。");
   }
-  throw new RecurringIssueDataError("日時の値が不正です。");
 }
 
-function toId(value: unknown) {
-  const id = typeof value === "string" ? Number(value) : value;
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
-    throw new RecurringIssueDataError("ID の値が不正です。");
+// The table's CHECK constraints keep the frequency and day and hour ranges consistent; the time zone name is
+// the one value that only the application can validate.
+function toRecurrence({ frequency, day_of_week, day_of_month, hour_of_day: hourOfDay, time_zone: timeZone }: Row) {
+  let recurrence: Recurrence | undefined;
+  if (frequency === "DAILY") recurrence = { frequency, hourOfDay, timeZone };
+  else if (frequency === "WEEKLY" && day_of_week !== null) {
+    recurrence = { frequency, dayOfWeek: day_of_week, hourOfDay, timeZone };
+  } else if (frequency === "MONTHLY" && day_of_month !== null) {
+    recurrence = { frequency, dayOfMonth: day_of_month, hourOfDay, timeZone };
   }
-  return id;
-}
-
-function toRecurrence(row: RowDataPacket): Recurrence {
-  const { frequency, day_of_week: dayOfWeek, day_of_month: dayOfMonth, hour_of_day: hourOfDay } = row;
-  const timeZone = row.time_zone;
-  if (!isFrequency(frequency) || typeof timeZone !== "string") {
+  if (!recurrence || !isValidRecurrence(recurrence)) {
     throw new RecurringIssueDataError("周期の値が不正です。");
   }
-  let recurrence: Recurrence;
-  if (frequency === "WEEKLY") recurrence = { frequency, dayOfWeek, hourOfDay, timeZone };
-  else if (frequency === "MONTHLY") recurrence = { frequency, dayOfMonth, hourOfDay, timeZone };
-  else recurrence = { frequency, hourOfDay, timeZone };
-  if (!isValidRecurrence(recurrence)) throw new RecurringIssueDataError("周期の値が不正です。");
   return recurrence;
 }
 
-function toRecurringIssue(row: RowDataPacket): RecurringIssue {
-  const { redmine_project_name: projectName, subject, lock_version: lockVersion } = row;
-  if (typeof projectName !== "string" || typeof subject !== "string" || !Number.isSafeInteger(lockVersion)) {
-    throw new RecurringIssueDataError("定期チケットの値が不正です。");
-  }
+function toRecurringIssue(row: Row): RecurringIssue {
   return {
-    id: toId(row.id),
-    projectId: String(toId(row.redmine_project_id)),
-    projectName,
-    subject,
+    id: row.id,
+    projectId: String(row.redmine_project_id),
+    projectName: row.redmine_project_name,
+    subject: row.subject,
     recurrence: toRecurrence(row),
     lastScheduledAt: fromDatabaseDateTime(row.last_scheduled_at),
-    lastIssueId: row.last_issue_id === null ? null : toId(row.last_issue_id),
-    lockVersion,
+    lastIssueId: row.last_issue_id,
+    lockVersion: row.lock_version,
   };
 }
 
-export function createDatabasePool(config: DatabaseConfig) {
-  return mysql.createPool({
+export function createDatabase(config: DatabaseConfig): Database {
+  const pool = createPool({
     ...config,
     charset: "utf8mb4",
     connectionLimit: CONNECTION_LIMIT,
@@ -132,27 +125,31 @@ export function createDatabasePool(config: DatabaseConfig) {
     // the key is fetched over the private Docker network instead of requiring TLS.
     allowPublicKeyRetrieval: true,
   });
+  return new Kysely<DB>({ dialect: new MysqlDialect({ pool }) });
 }
 
 export class MysqlRecurringIssueStore implements RecurringIssueStore {
-  readonly #pool: Pool;
-  readonly #reportInvalidRow: (id: unknown, error: RecurringIssueDataError) => void;
+  readonly #db: Database;
+  readonly #reportInvalidRow: (id: number, error: RecurringIssueDataError) => void;
 
   /** `reportInvalidRow` hears of rows that cannot be read; they are left out, so that the others still run. */
-  constructor(pool: Pool, reportInvalidRow: (id: unknown, error: RecurringIssueDataError) => void) {
-    this.#pool = pool;
+  constructor(db: Database, reportInvalidRow: (id: number, error: RecurringIssueDataError) => void) {
+    this.#db = db;
     this.#reportInvalidRow = reportInvalidRow;
   }
 
   /** Fails unless the migrations created the table with the columns this version reads. */
   async verifySchema() {
-    await this.#pool.query(`SELECT ${COLUMNS} FROM recurring_issue LIMIT 0`);
+    await this.#db.selectFrom("recurring_issue").select(COLUMNS).limit(0).execute();
   }
 
   async listActive() {
-    const [rows] = await this.#pool.execute<RowDataPacket[]>(
-      `SELECT ${COLUMNS} FROM recurring_issue WHERE deleted = 0 ORDER BY id`,
-    );
+    const rows = await this.#db
+      .selectFrom("recurring_issue")
+      .select(COLUMNS)
+      .where("deleted", "=", 0)
+      .orderBy("id")
+      .execute();
     return rows.flatMap((row) => {
       try {
         return [toRecurringIssue(row)];
@@ -165,10 +162,12 @@ export class MysqlRecurringIssueStore implements RecurringIssueStore {
   }
 
   async countActive() {
-    const [rows] = await this.#pool.execute<RowDataPacket[]>(
-      "SELECT COUNT(*) AS count FROM recurring_issue WHERE deleted = 0",
-    );
-    return Number(rows[0]?.count);
+    const { count } = await this.#db
+      .selectFrom("recurring_issue")
+      .select((eb) => eb.fn.countAll<number>().as("count"))
+      .where("deleted", "=", 0)
+      .executeTakeFirstOrThrow();
+    return Number(count);
   }
 
   async insert(
@@ -177,61 +176,72 @@ export class MysqlRecurringIssueStore implements RecurringIssueStore {
     now: Temporal.Instant,
   ) {
     const timestamp = toDatabaseDateTime(now);
-    const [result] = await this.#pool.execute<ResultSetHeader>(
-      `INSERT INTO recurring_issue (
-         redmine_project_id, redmine_project_name, subject, frequency, day_of_week, day_of_month, hour_of_day,
-         time_zone, last_scheduled_at, created_at, updated_at, created_user, updated_user
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        Number(projectId),
-        projectName,
+    const { insertId } = await this.#db
+      .insertInto("recurring_issue")
+      .values({
+        redmine_project_id: Number(projectId),
+        redmine_project_name: projectName,
         subject,
-        recurrence.frequency,
-        recurrence.frequency === "WEEKLY" ? recurrence.dayOfWeek : null,
-        recurrence.frequency === "MONTHLY" ? recurrence.dayOfMonth : null,
-        recurrence.hourOfDay,
-        recurrence.timeZone,
-        timestamp,
-        timestamp,
-        timestamp,
-        actor,
-        actor,
-      ],
-    );
-    return toId(result.insertId);
+        frequency: recurrence.frequency,
+        day_of_week: recurrence.frequency === "WEEKLY" ? recurrence.dayOfWeek : null,
+        day_of_month: recurrence.frequency === "MONTHLY" ? recurrence.dayOfMonth : null,
+        hour_of_day: recurrence.hourOfDay,
+        time_zone: recurrence.timeZone,
+        last_scheduled_at: timestamp,
+        created_at: timestamp,
+        updated_at: timestamp,
+        created_user: actor,
+        updated_user: actor,
+      })
+      .executeTakeFirstOrThrow();
+    if (insertId === undefined) throw new RecurringIssueDataError("登録した定期チケットの ID を取得できませんでした。");
+    return Number(insertId);
   }
 
   async softDelete(id: number, actor: AuditUser, now: Temporal.Instant) {
     const timestamp = toDatabaseDateTime(now);
-    const [result] = await this.#pool.execute<ResultSetHeader>(
-      `UPDATE recurring_issue
-       SET deleted = 1, deleted_at = ?, deleted_user = ?, updated_at = ?, updated_user = ?, lock_version = lock_version + 1
-       WHERE id = ? AND deleted = 0`,
-      [timestamp, actor, timestamp, actor, id],
-    );
-    return result.affectedRows === 1;
+    const { numUpdatedRows } = await this.#db
+      .updateTable("recurring_issue")
+      .set((eb) => ({
+        deleted: 1,
+        deleted_at: timestamp,
+        deleted_user: actor,
+        updated_at: timestamp,
+        updated_user: actor,
+        lock_version: eb("lock_version", "+", 1),
+      }))
+      .where("id", "=", id)
+      .where("deleted", "=", 0)
+      .executeTakeFirstOrThrow();
+    return numUpdatedRows === 1n;
   }
 
   async claim(issue: RecurringIssue, scheduledAt: Temporal.Instant, now: Temporal.Instant) {
-    const updated = await this.#updateLocked(issue, "last_scheduled_at = ?", [toDatabaseDateTime(scheduledAt)], now);
+    const updated = await this.#updateLocked(issue, { last_scheduled_at: toDatabaseDateTime(scheduledAt) }, now);
     if (updated) return { ...issue, lastScheduledAt: scheduledAt, lockVersion: issue.lockVersion + 1 };
   }
 
   async release(claimed: RecurringIssue, previousScheduledAt: Temporal.Instant, now: Temporal.Instant) {
-    await this.#updateLocked(claimed, "last_scheduled_at = ?", [toDatabaseDateTime(previousScheduledAt)], now);
+    await this.#updateLocked(claimed, { last_scheduled_at: toDatabaseDateTime(previousScheduledAt) }, now);
   }
 
   async recordIssue(claimed: RecurringIssue, issueId: number, now: Temporal.Instant) {
-    await this.#updateLocked(claimed, "last_issue_id = ?", [issueId], now);
+    await this.#updateLocked(claimed, { last_issue_id: issueId }, now);
   }
 
-  async #updateLocked(issue: RecurringIssue, assignment: string, values: (string | number)[], now: Temporal.Instant) {
-    const [result] = await this.#pool.execute<ResultSetHeader>(
-      `UPDATE recurring_issue
-       SET ${assignment}, updated_at = ?, updated_user = 'system', lock_version = lock_version + 1
-       WHERE id = ? AND lock_version = ? AND deleted = 0`,
-      [...values, toDatabaseDateTime(now), issue.id, issue.lockVersion],
-    );
-    return result.affectedRows === 1;
+  async #updateLocked(issue: RecurringIssue, changes: Updateable<RecurringIssueTable>, now: Temporal.Instant) {
+    const { numUpdatedRows } = await this.#db
+      .updateTable("recurring_issue")
+      .set((eb) => ({
+        ...changes,
+        updated_at: toDatabaseDateTime(now),
+        updated_user: "system",
+        lock_version: eb("lock_version", "+", 1),
+      }))
+      .where("id", "=", issue.id)
+      .where("lock_version", "=", issue.lockVersion)
+      .where("deleted", "=", 0)
+      .executeTakeFirstOrThrow();
+    return numUpdatedRows === 1n;
   }
 }

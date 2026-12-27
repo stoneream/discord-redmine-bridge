@@ -108,11 +108,13 @@ mise run test
 ### データベース
 
 スキーマは `db/migration/` に Flyway のマイグレーションとして追加します。適用済みのファイルは変更せず、新しいバージョンのファイルを追加してください。  
-テーブル定義のドキュメントは tbls で `tbls/schema/` に生成します。マイグレーションを追加したら、次のコマンドで更新してください。  
+テーブル定義のドキュメントは tbls で `tbls/schema/` に、クエリで使う型は kysely-codegen で `src/db_types.ts` に生成します。マイグレーションを追加したら、次のコマンドで両方を更新してください。  
+CI は `src/db_types.ts` がテーブル定義と一致しているかを確認します。  
 
 ```sh
 mise run flyway-dev
 mise run tbls-doc
+mise run db-codegen
 ```
 
 | コマンド | 内容 |
@@ -123,6 +125,8 @@ mise run tbls-doc
 | `mise run flyway-dev` | 開発用データベースにマイグレーションを適用 |
 | `mise run flyway-test` | テスト用データベースにマイグレーションを適用 |
 | `mise run tbls-doc` | 開発用データベースから `tbls/schema/` を生成 |
+| `mise run db-codegen` | 開発用データベースから `src/db_types.ts` を生成 |
+| `mise run db-codegen-verify` | `src/db_types.ts` が開発用データベースと一致するか確認 |
 
 - [tbls](https://github.com/k1LoW/tbls)
 

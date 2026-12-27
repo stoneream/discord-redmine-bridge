@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
-import type { Pool, RowDataPacket } from "mysql2/promise";
+import { sql } from "kysely";
 import { loadDatabaseConfig } from "../src/config.ts";
 import {
-  createDatabasePool,
+  createDatabase,
+  type Database,
   MysqlRecurringIssueStore,
   type NewRecurringIssue,
   RecurringIssueDataError,
@@ -23,23 +24,22 @@ const weekly: NewRecurringIssue = {
 describe("MySQL recurring issue store", {
   skip: !enabled && "DB_HOST が未設定のため DB を使うテストを省略します",
 }, () => {
-  let pool: Pool;
+  let db: Database;
   let store: MysqlRecurringIssueStore;
-  const invalidRows: { id: unknown; error: RecurringIssueDataError }[] = [];
+  const invalidRows: { id: number; error: RecurringIssueDataError }[] = [];
 
   before(() => {
-    pool = createDatabasePool(loadDatabaseConfig());
-    store = new MysqlRecurringIssueStore(pool, (id, error) => invalidRows.push({ id, error }));
+    db = createDatabase(loadDatabaseConfig());
+    store = new MysqlRecurringIssueStore(db, (id, error) => invalidRows.push({ id, error }));
   });
-  after(() => pool.end());
+  after(() => db.destroy());
   beforeEach(async () => {
     invalidRows.length = 0;
-    await pool.query("DELETE FROM recurring_issue");
+    await db.deleteFrom("recurring_issue").execute();
   });
 
   async function rawRow(id: number) {
-    const [rows] = await pool.query<RowDataPacket[]>("SELECT * FROM recurring_issue WHERE id = ?", [id]);
-    return rows[0];
+    return db.selectFrom("recurring_issue").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
   }
 
   test("verifies the migrated schema", async () => {
@@ -118,11 +118,24 @@ describe("MySQL recurring issue store", {
 
   test("rejects rows that contradict their frequency", async () => {
     await assert.rejects(
-      pool.query(
-        `INSERT INTO recurring_issue (redmine_project_id, redmine_project_name, subject, frequency, day_of_week,
-           day_of_month, hour_of_day, time_zone, last_scheduled_at, created_at, updated_at, created_user, updated_user)
-         VALUES (5, 'p', 's', 'WEEKLY', NULL, 1, 9, 'Asia/Tokyo', NOW(), NOW(), NOW(), 'system', 'system')`,
-      ),
+      db
+        .insertInto("recurring_issue")
+        .values({
+          redmine_project_id: 5,
+          redmine_project_name: "p",
+          subject: "s",
+          frequency: "WEEKLY",
+          day_of_week: null,
+          day_of_month: 1,
+          hour_of_day: 9,
+          time_zone: "Asia/Tokyo",
+          last_scheduled_at: sql<string>`NOW()`,
+          created_at: sql<string>`NOW()`,
+          updated_at: sql<string>`NOW()`,
+          created_user: "system",
+          updated_user: "system",
+        })
+        .execute(),
       /chk_recurring_issue_frequency|CONSTRAINT/,
     );
   });
@@ -130,14 +143,14 @@ describe("MySQL recurring issue store", {
   test("leaves out and reports a row with an unknown time zone while listing the others", async () => {
     const broken = await store.insert(weekly, "discord:4242", registeredAt);
     const valid = await store.insert({ ...weekly, subject: "正常" }, "discord:4242", registeredAt);
-    await pool.query("UPDATE recurring_issue SET time_zone = 'Mars/Olympus' WHERE id = ?", [broken]);
+    await db.updateTable("recurring_issue").set({ time_zone: "Mars/Olympus" }).where("id", "=", broken).execute();
     const issues = await store.listActive();
     assert.deepEqual(
       issues.map((issue) => issue.id),
       [valid],
     );
     assert.equal(invalidRows.length, 1);
-    assert.equal(Number(invalidRows[0].id), broken);
+    assert.equal(invalidRows[0].id, broken);
     assert.ok(invalidRows[0].error instanceof RecurringIssueDataError);
   });
 });

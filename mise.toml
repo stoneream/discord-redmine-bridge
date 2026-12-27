@@ -78,6 +78,16 @@ docker run --rm \
   doc --config /work/tbls/tbls.yml --force --rm-dist
 '''
 
+[tasks.db-codegen]
+description = "開発 DB から Kysely の型(src/db_types.ts)を生成"
+depends = ["db-up"]
+run = 'pnpm exec kysely-codegen --config-file kysely-codegen.json --url "mysql://discord_redmine_bridge_dev:discord_redmine_bridge_dev@127.0.0.1:13306/discord_redmine_bridge_dev?allowPublicKeyRetrieval=true"'
+
+[tasks.db-codegen-verify]
+description = "src/db_types.ts が開発 DB のテーブル定義と一致するか確認"
+depends = ["db-up"]
+run = 'pnpm exec kysely-codegen --config-file kysely-codegen.json --verify --url "mysql://discord_redmine_bridge_dev:discord_redmine_bridge_dev@127.0.0.1:13306/discord_redmine_bridge_dev?allowPublicKeyRetrieval=true"'
+
 [tasks.doc-install]
 description = "ドキュメント lint の依存をインストール"
 dir = "doc-lint"

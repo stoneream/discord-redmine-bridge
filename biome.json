@@ -1,7 +1,15 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
-    "includes": ["src/**/*.ts", "test/**/*.ts", "biome.json", "package.json", "tsconfig.json"]
+    "includes": [
+      "src/**/*.ts",
+      "!src/db_types.ts",
+      "test/**/*.ts",
+      "biome.json",
+      "package.json",
+      "tsconfig.json",
+      "kysely-codegen.json"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

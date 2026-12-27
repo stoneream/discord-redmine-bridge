@@ -3,7 +3,7 @@ import { loadConfig } from "./config.ts";
 import { logger, redactLogText, reportDiscordError } from "./logger.ts";
 import { logMessages } from "./message_const.ts";
 import { RedmineClient } from "./redmine.ts";
-import { createDatabasePool, MysqlRecurringIssueStore } from "./recurring_issue_repository.ts";
+import { createDatabase, MysqlRecurringIssueStore } from "./recurring_issue_repository.ts";
 import { command, createInteractionHandler, respondToInteractionError } from "./server/interactions.ts";
 import {
   createRecurringIssueInteractionHandler,
@@ -55,8 +55,8 @@ async function start() {
   });
   const redmine = new RedmineClient(config.redmineUrl, config.apiKey);
   // The pool connects on its first query, so a database outage surfaces in the schema check below.
-  const pool = createDatabasePool(config.database);
-  const store = new MysqlRecurringIssueStore(pool, (recurringIssueId, error) =>
+  const db = createDatabase(config.database);
+  const store = new MysqlRecurringIssueStore(db, (recurringIssueId, error) =>
     logger.error({ recurringIssueId, detail: error.message }, logMessages.recurringIssueInvalid),
   );
   const handleInteraction = createInteractionHandler({ guildId: config.guildId, redmine });
@@ -84,7 +84,7 @@ async function start() {
     stopping ??= (async () => {
       await scheduler.stop();
       await client.destroy();
-      await pool.end();
+      await db.destroy();
     })().catch((error) => {
       reportDiscordError(logMessages.discordError, error);
       process.exitCode = 1;

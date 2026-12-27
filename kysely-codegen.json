@@ -1,0 +1,6 @@
+{
+  "dialect": "mysql",
+  "outFile": "src/db_types.ts",
+  "excludePattern": "flyway_schema_history",
+  "typeMapping": { "datetime": "string" }
+}

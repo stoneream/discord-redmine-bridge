@@ -18,12 +18,14 @@
   },
   "dependencies": {
     "discord.js": "14.28.1",
+    "kysely": "0.29.10",
     "mysql2": "3.27.0",
     "pino": "10.4.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@types/node": "26.6.12",
+    "kysely-codegen": "0.20.0",
     "typescript": "7.1.2"
   }
 }

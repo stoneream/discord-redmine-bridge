@@ -52,6 +52,9 @@ jobs:
       - name: Apply development migrations
         run: mise run --skip-tools flyway-dev
 
+      - name: Verify Kysely types
+        run: mise run --skip-tools db-codegen-verify
+
       - name: Generate tbls schema docs
         run: mise run --skip-tools tbls-doc
 
