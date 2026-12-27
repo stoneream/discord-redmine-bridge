@@ -21,32 +21,38 @@ import {
 } from "discord.js";
 import { logger, reportDiscordError } from "../logger.ts";
 import { logMessages, RECURRING_COMMAND_NAME, recurringMessages } from "../message_const.ts";
-import {
-  DAY_OF_WEEK_NAMES,
-  describeRecurrence,
-  FREQUENCIES,
-  formatLocalDateTime,
-  isFrequency,
-  nextOccurrence,
-  type Frequency,
-} from "../recurrence.ts";
-import type { RedmineClient } from "../redmine.ts";
+import { DAY_OF_WEEK_NAMES, describeRecurrence, formatLocalDateTime, nextOccurrence } from "../recurrence.ts";
+import type { RedmineClient, RedmineProject } from "../redmine.ts";
 import type { RecurringIssue, RecurringIssueStore } from "../recurring_issue_repository.ts";
-import { createRecurringIssueUseCase, MAX_RECURRING_ISSUES } from "../usecase/recurring_issue.ts";
-import { MAX_SUBJECT_LENGTH, type ProjectPage } from "../usecase/ticket.ts";
-import { formOwner, PROJECTS_PER_PAGE, projectPickerView, replyPrivately, statusView, truncate } from "./components.ts";
+import {
+  createRecurringIssueUseCase,
+  type FormResult,
+  MAX_FORM_PROJECTS,
+  MAX_RECURRING_ISSUES,
+  type RecurringIssueInput,
+  type Schedule,
+  SCHEDULES,
+} from "../usecase/recurring_issue.ts";
+import { MAX_SUBJECT_LENGTH } from "../usecase/ticket.ts";
+import { formOwner, replyPrivately, statusView, truncate } from "./components.ts";
 
 const PREFIX = "recurring-";
 const ADD_ID = `${PREFIX}add`;
-const PROJECT_PREFIX = `${PREFIX}project:`;
-const PAGE_PREFIX = `${PREFIX}page:`;
-const FREQUENCY_PREFIX = `${PREFIX}frequency:`;
 const FORM_PREFIX = `${PREFIX}form:`;
+const RETRY_PREFIX = `${PREFIX}retry:`;
 const DELETE_SELECT_ID = `${PREFIX}delete`;
 const DELETE_CONFIRM_PREFIX = `${PREFIX}delete-confirm:`;
 const DELETE_CANCEL_ID = `${PREFIX}delete-cancel`;
+const ADD_SUBCOMMAND = "add";
+const LIST_SUBCOMMAND = "list";
 
-const FIELDS = { subject: "subject", dayOfWeek: "dayOfWeek", dayOfMonth: "dayOfMonth", hourOfDay: "hourOfDay" };
+const FIELDS = {
+  project: "project",
+  subject: "subject",
+  schedule: "schedule",
+  dayOfMonth: "dayOfMonth",
+  hourOfDay: "hourOfDay",
+};
 // Lengths before Markdown escaping, which can double them. Discord allows 4000 characters of text per message.
 const LIST_SUBJECT_LENGTH = 40;
 const LIST_PROJECT_LENGTH = 20;
@@ -55,7 +61,9 @@ const OPTION_TEXT_LENGTH = 100;
 
 export const recurringCommand = new SlashCommandBuilder()
   .setName(RECURRING_COMMAND_NAME)
-  .setDescription(recurringMessages.commandDescription);
+  .setDescription(recurringMessages.commandDescription)
+  .addSubcommand((subcommand) => subcommand.setName(ADD_SUBCOMMAND).setDescription(recurringMessages.addDescription))
+  .addSubcommand((subcommand) => subcommand.setName(LIST_SUBCOMMAND).setDescription(recurringMessages.listDescription));
 
 function entryText(
   issue: Pick<RecurringIssue, "subject" | "projectName" | "recurrence">,
@@ -121,84 +129,71 @@ function listView(issues: RecurringIssue[], now: Temporal.Instant, timeZone: str
   return { flags: MessageFlags.IsComponentsV2 as const, components };
 }
 
-function projectPicker(id: string, page: ProjectPage) {
-  return projectPickerView({
-    page,
-    heading:
-      page.pageCount === 1
-        ? recurringMessages.selectProject
-        : recurringMessages.selectProjectPage(page.index + 1, page.pageCount),
-    projectCustomId: (project) => `${PROJECT_PREFIX}${id}:${project.id}`,
-    pageCustomId: (index) => `${PAGE_PREFIX}${id}:${index}`,
-    labels: { previous: "前へ", next: "次へ" },
-  });
+function scheduleName(schedule: Schedule) {
+  if (schedule === "DAILY") return recurringMessages.daily;
+  if (schedule === "MONTHLY") return recurringMessages.monthly;
+  return recurringMessages.weekly(DAY_OF_WEEK_NAMES[Number(schedule.slice("WEEKLY_".length)) - 1]);
 }
 
-function frequencyPicker(id: string, projectName: string) {
-  const buttons = FREQUENCIES.map((frequency) =>
-    new ButtonBuilder()
-      .setCustomId(`${FREQUENCY_PREFIX}${id}:${frequency}`)
-      .setStyle(ButtonStyle.Secondary)
-      .setLabel(recurringMessages.frequencies[frequency]),
-  );
-  return {
-    flags: MessageFlags.IsComponentsV2 as const,
-    components: [
-      new TextDisplayBuilder().setContent(recurringMessages.selectFrequency(escapeMarkdown(projectName))),
-      new ActionRowBuilder<ButtonBuilder>().addComponents(buttons),
-    ],
-  };
+function selectOption(value: string, label: string, selected: string | undefined) {
+  return new StringSelectMenuOptionBuilder()
+    .setValue(value)
+    .setLabel(truncate(label, OPTION_TEXT_LENGTH))
+    .setDefault(value === selected);
 }
 
-function buildForm(customId: string, frequency: Frequency) {
-  const subject = new TextInputBuilder()
-    .setCustomId(FIELDS.subject)
+function textInput(
+  customId: string,
+  { required, maxLength, value }: { required: boolean; maxLength: number; value?: string },
+) {
+  const input = new TextInputBuilder()
+    .setCustomId(customId)
     .setStyle(TextInputStyle.Short)
+    .setRequired(required)
+    .setMaxLength(maxLength);
+  if (required) input.setMinLength(1);
+  // A filled value must fit the length limits, or Discord rejects the whole form.
+  if (value && value.length <= maxLength) input.setValue(value);
+  return input;
+}
+
+function buildForm(customId: string, projects: RedmineProject[], draft: RecurringIssueInput = {}) {
+  const project = new StringSelectMenuBuilder()
+    .setCustomId(FIELDS.project)
     .setRequired(true)
-    .setMinLength(1)
-    .setMaxLength(MAX_SUBJECT_LENGTH);
+    .addOptions(projects.map(({ id, name }) => selectOption(id, `${name} (#${id})`, draft.projectId)));
+  const schedule = new StringSelectMenuBuilder()
+    .setCustomId(FIELDS.schedule)
+    .setRequired(true)
+    .addOptions(SCHEDULES.map((value) => selectOption(value, scheduleName(value), draft.schedule)));
   const hour = new StringSelectMenuBuilder()
     .setCustomId(FIELDS.hourOfDay)
     .setRequired(true)
     .addOptions(
       Array.from({ length: 24 }, (_, hourOfDay) =>
-        new StringSelectMenuOptionBuilder()
-          .setValue(String(hourOfDay))
-          .setLabel(recurringMessages.hourOption(hourOfDay)),
+        selectOption(String(hourOfDay), recurringMessages.hourOption(hourOfDay), draft.hourOfDay),
       ),
     );
 
-  const labels = [new LabelBuilder().setLabel(recurringMessages.subjectLabel).setTextInputComponent(subject)];
-  if (frequency === "WEEKLY") {
-    const dayOfWeek = new StringSelectMenuBuilder()
-      .setCustomId(FIELDS.dayOfWeek)
-      .setRequired(true)
-      .addOptions(
-        DAY_OF_WEEK_NAMES.map((name, index) =>
-          new StringSelectMenuOptionBuilder().setValue(String(index + 1)).setLabel(`${name}曜日`),
+  return new ModalBuilder()
+    .setCustomId(customId)
+    .setTitle(recurringMessages.formTitle)
+    .addLabelComponents(
+      new LabelBuilder().setLabel(recurringMessages.projectLabel).setStringSelectMenuComponent(project),
+      new LabelBuilder()
+        .setLabel(recurringMessages.subjectLabel)
+        .setTextInputComponent(
+          textInput(FIELDS.subject, { required: true, maxLength: MAX_SUBJECT_LENGTH, value: draft.subject }),
         ),
-      );
-    labels.push(new LabelBuilder().setLabel(recurringMessages.dayOfWeekLabel).setStringSelectMenuComponent(dayOfWeek));
-  } else if (frequency === "MONTHLY") {
-    const dayOfMonth = new TextInputBuilder()
-      .setCustomId(FIELDS.dayOfMonth)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(true)
-      .setMinLength(1)
-      .setMaxLength(2);
-    labels.push(
+      new LabelBuilder().setLabel(recurringMessages.scheduleLabel).setStringSelectMenuComponent(schedule),
       new LabelBuilder()
         .setLabel(recurringMessages.dayOfMonthLabel)
         .setDescription(recurringMessages.dayOfMonthDescription)
-        .setTextInputComponent(dayOfMonth),
+        .setTextInputComponent(
+          textInput(FIELDS.dayOfMonth, { required: false, maxLength: 2, value: draft.dayOfMonth }),
+        ),
+      new LabelBuilder().setLabel(recurringMessages.hourLabel).setStringSelectMenuComponent(hour),
     );
-  }
-  labels.push(new LabelBuilder().setLabel(recurringMessages.hourLabel).setStringSelectMenuComponent(hour));
-
-  return new ModalBuilder()
-    .setCustomId(customId)
-    .setTitle(recurringMessages.formTitle(recurringMessages.frequencies[frequency]))
-    .addLabelComponents(labels);
 }
 
 function readField(interaction: ModalSubmitInteraction, customId: string, kind: "text" | "select") {
@@ -209,6 +204,15 @@ function readField(interaction: ModalSubmitInteraction, customId: string, kind: 
     // A field missing from the submission is reported as invalid input.
     return undefined;
   }
+}
+
+function formUnavailableMessage(result: Exclude<FormResult, { kind: "ready" }>) {
+  if (result.kind === "full") return recurringMessages.full(MAX_RECURRING_ISSUES);
+  if (result.kind === "empty") return recurringMessages.noProjects;
+  if (result.kind === "tooManyProjects") return recurringMessages.tooManyProjects(MAX_FORM_PROJECTS);
+  if (result.kind === "busy") return recurringMessages.formBusy;
+  if (result.kind === "unavailable") return recurringMessages.projectListUnavailable;
+  return recurringMessages.invalidForm;
 }
 
 async function respondWithFailure(interaction: RepliableInteraction, error: unknown) {
@@ -243,7 +247,7 @@ export function createRecurringIssueInteractionHandler({
   timeZone: string;
   now?: () => Temporal.Instant;
 }) {
-  const recurring = createRecurringIssueUseCase({ store, redmine, timeZone, projectsPerPage: PROJECTS_PER_PAGE, now });
+  const recurring = createRecurringIssueUseCase({ store, redmine, timeZone, now });
 
   async function renderList(interaction: RepliableInteraction) {
     const result = await recurring.list();
@@ -259,61 +263,56 @@ export function createRecurringIssueInteractionHandler({
     return renderList(interaction);
   }
 
-  async function beginAdd(interaction: ButtonInteraction) {
-    await interaction.deferUpdate();
-    const result = await recurring.beginAdd(interaction.id, formOwner(interaction));
-    if (result.kind === "ready") return interaction.editReply(projectPicker(interaction.id, result.page));
-    if (result.kind === "unavailable") {
-      reportDiscordError(logMessages.projectLoadFailed, result.error, interaction);
-      return interaction.editReply(statusView(recurringMessages.projectListUnavailable));
+  // Discord shows a modal only as the first response, within 3 seconds, so nothing is acknowledged before it.
+  async function showForm(
+    interaction: ChatInputCommandInteraction | ButtonInteraction,
+    formId: string,
+    result: FormResult,
+  ) {
+    if (result.kind !== "ready") {
+      if (result.kind === "unavailable") reportDiscordError(logMessages.projectLoadFailed, result.error, interaction);
+      return replyPrivately(interaction, formUnavailableMessage(result));
     }
-    if (result.kind === "full") return interaction.editReply(statusView(recurringMessages.full(MAX_RECURRING_ISSUES)));
-    if (result.kind === "empty") return interaction.editReply(statusView(recurringMessages.noProjects));
-    return interaction.editReply(statusView(recurringMessages.formBusy));
+    return interaction.showModal(buildForm(`${FORM_PREFIX}${formId}`, result.projects, result.draft));
   }
 
-  function changePage(interaction: ButtonInteraction) {
-    const [id, indexText, extra] = interaction.customId.slice(PAGE_PREFIX.length).split(":");
-    const page = extra === undefined && recurring.getProjectPage(id, formOwner(interaction), Number(indexText));
-    if (!page) return replyPrivately(interaction, recurringMessages.invalidForm);
-    return interaction.update(projectPicker(id, page));
+  async function openForm(interaction: ChatInputCommandInteraction | ButtonInteraction) {
+    return showForm(interaction, interaction.id, await recurring.openForm(interaction.id, formOwner(interaction)));
   }
 
-  function selectProject(interaction: ButtonInteraction) {
-    const [id, projectId, extra] = interaction.customId.slice(PROJECT_PREFIX.length).split(":");
-    const project = extra === undefined && recurring.selectProject(id, formOwner(interaction), projectId);
-    if (!project) return replyPrivately(interaction, recurringMessages.invalidForm);
-    return interaction.update(frequencyPicker(id, project.name));
-  }
-
-  function openForm(interaction: ButtonInteraction) {
-    const [id, frequency, extra] = interaction.customId.slice(FREQUENCY_PREFIX.length).split(":");
-    const nonce =
-      extra === undefined && isFrequency(frequency) && recurring.beginForm(id, formOwner(interaction), frequency);
-    if (!nonce || !isFrequency(frequency)) return replyPrivately(interaction, recurringMessages.invalidForm);
-    return interaction.showModal(buildForm(`${FORM_PREFIX}${id}:${nonce}`, frequency));
+  async function reopenForm(interaction: ButtonInteraction) {
+    const formId = interaction.customId.slice(RETRY_PREFIX.length);
+    return showForm(interaction, formId, await recurring.reopenForm(formId, formOwner(interaction)));
   }
 
   async function submitForm(interaction: ModalSubmitInteraction) {
-    const [id, nonce, extra] = interaction.customId.slice(FORM_PREFIX.length).split(":");
-    if (extra !== undefined) return replyPrivately(interaction, recurringMessages.invalidForm);
+    const formId = interaction.customId.slice(FORM_PREFIX.length);
     const input = {
+      projectId: readField(interaction, FIELDS.project, "select"),
       subject: readField(interaction, FIELDS.subject, "text"),
-      dayOfWeek: readField(interaction, FIELDS.dayOfWeek, "select"),
+      schedule: readField(interaction, FIELDS.schedule, "select"),
       dayOfMonth: readField(interaction, FIELDS.dayOfMonth, "text"),
       hourOfDay: readField(interaction, FIELDS.hourOfDay, "select"),
     };
-    const result = await recurring.submit(
-      id,
-      formOwner(interaction),
-      nonce,
-      input,
-      `discord:${interaction.user.id}`,
-      () => interaction.deferUpdate(),
+    const result = await recurring.submit(formId, formOwner(interaction), input, `discord:${interaction.user.id}`, () =>
+      interaction.deferReply({ flags: MessageFlags.Ephemeral }),
     );
-    if (result.kind === "invalidForm") return replyPrivately(interaction, recurringMessages.invalidForm);
+    if (result.kind === "invalidForm") {
+      if (interaction.deferred) return interaction.editReply(statusView(recurringMessages.invalidForm));
+      return replyPrivately(interaction, recurringMessages.invalidForm);
+    }
     if (result.kind === "invalidInput") {
-      return replyPrivately(interaction, recurringMessages.invalidInput(MAX_SUBJECT_LENGTH));
+      const retry = new ButtonBuilder()
+        .setCustomId(`${RETRY_PREFIX}${formId}`)
+        .setStyle(ButtonStyle.Primary)
+        .setLabel(recurringMessages.retry);
+      return interaction.editReply({
+        flags: MessageFlags.IsComponentsV2,
+        components: [
+          new TextDisplayBuilder().setContent(recurringMessages.inputErrors[result.error]),
+          new ActionRowBuilder<ButtonBuilder>().addComponents(retry),
+        ],
+      });
     }
     if (result.kind === "full") return interaction.editReply(statusView(recurringMessages.full(MAX_RECURRING_ISSUES)));
     if (result.kind === "failed") {
@@ -388,13 +387,14 @@ export function createRecurringIssueInteractionHandler({
   }
 
   async function dispatch(interaction: Interaction) {
-    if (interaction.isChatInputCommand()) return showList(interaction);
+    if (interaction.isChatInputCommand()) {
+      if (interaction.options.getSubcommand() === ADD_SUBCOMMAND) return openForm(interaction);
+      return showList(interaction);
+    }
     if (interaction.isButton()) {
       const { customId } = interaction;
-      if (customId === ADD_ID) return beginAdd(interaction);
-      if (customId.startsWith(PAGE_PREFIX)) return changePage(interaction);
-      if (customId.startsWith(PROJECT_PREFIX)) return selectProject(interaction);
-      if (customId.startsWith(FREQUENCY_PREFIX)) return openForm(interaction);
+      if (customId === ADD_ID) return openForm(interaction);
+      if (customId.startsWith(RETRY_PREFIX)) return reopenForm(interaction);
       if (customId.startsWith(DELETE_CONFIRM_PREFIX)) return deleteIssue(interaction);
       if (customId === DELETE_CANCEL_ID) return cancelDelete(interaction);
     }

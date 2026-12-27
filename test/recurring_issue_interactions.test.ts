@@ -3,6 +3,7 @@ import { mock, test } from "node:test";
 import {
   ComponentType,
   MessageFlags,
+  type APIModalInteractionResponseCallbackData,
   type Interaction,
   type InteractionEditReplyOptions,
   type InteractionReplyOptions,
@@ -17,7 +18,7 @@ import {
   isRecurringIssueInteraction,
   recurringCommand,
 } from "../src/server/recurring_issue_interactions.ts";
-import { MAX_RECURRING_ISSUES } from "../src/usecase/recurring_issue.ts";
+import { MAX_FORM_PROJECTS, MAX_RECURRING_ISSUES } from "../src/usecase/recurring_issue.ts";
 import { FakeRecurringIssueStore } from "./fake_recurring_issue_store.ts";
 
 const timeZone = "Asia/Tokyo";
@@ -30,8 +31,9 @@ const projects: RedmineProject[] = [
 
 type Kind = "command" | "button" | "select" | "modal";
 type Response = InteractionReplyOptions | InteractionEditReplyOptions | InteractionUpdateOptions;
+type Handle = (interaction: Interaction) => Promise<void>;
 
-function fakeInteraction(kind: Kind, id: string, customId = "") {
+function fakeInteraction(kind: Kind, id: string, customId = "", subcommand = "list") {
   const interaction = {
     id,
     guildId: "123456789012345678",
@@ -39,6 +41,7 @@ function fakeInteraction(kind: Kind, id: string, customId = "") {
     user: { id: "4242" },
     token: "test-interaction-token",
     commandName: recurringCommand.name,
+    options: { getSubcommand: () => subcommand },
     customId,
     values: [] as string[],
     deferred: false,
@@ -101,59 +104,69 @@ function selects(response: Response) {
   );
 }
 
-function setup() {
+function setup(projectList = projects) {
   const store = new FakeRecurringIssueStore();
-  const loadProjects = mock.fn(async () => projects);
+  const loadProjects = mock.fn(async () => projectList);
   const handle = createRecurringIssueInteractionHandler({ store, redmine: { loadProjects }, timeZone, now: () => now });
   return { store, loadProjects, handle };
 }
 
-async function openList(handle: (interaction: Interaction) => Promise<void>, id = "command-1") {
+async function openList(handle: Handle, id = "command-1") {
   const command = fakeInteraction("command", id);
   await handle(command.asDiscordEvent());
   assert.equal(command.deferReply.mock.callCount(), 1);
   return command.editReply.mock.calls[0].arguments[0];
 }
 
-async function openForm(
-  handle: (interaction: Interaction) => Promise<void>,
-  frequency: "DAILY" | "WEEKLY" | "MONTHLY",
-) {
-  const list = await openList(handle);
-  const add = fakeInteraction("button", "add-1", buttons(list).find((button) => button.label === "追加")?.custom_id);
-  await handle(add.asDiscordEvent());
-  const picker = add.editReply.mock.calls[0].arguments[0];
-  const project = fakeInteraction("button", "project-1", buttons(picker)[0].custom_id);
-  await handle(project.asDiscordEvent());
-  const frequencyPicker = project.update.mock.calls[0].arguments[0];
-  assert.match(text(frequencyPicker), /運用 に起票する周期/);
-  const label = recurringMessages.frequencies[frequency];
-  const button = fakeInteraction(
-    "button",
-    "frequency-1",
-    buttons(frequencyPicker).find((candidate) => candidate.label === label)?.custom_id,
-  );
-  await handle(button.asDiscordEvent());
-  return button.showModal.mock.calls[0].arguments[0].toJSON();
+/** Runs `/recurring-ticket add` and returns the modal it shows. */
+async function openForm(handle: Handle, id = "add-1", userId = "4242") {
+  const command = fakeInteraction("command", id, "", "add");
+  command.user = { id: userId };
+  await handle(command.asDiscordEvent());
+  assert.equal(command.deferReply.mock.callCount(), 0, "a modal must be the first response");
+  assert.equal(command.reply.mock.callCount(), 0, String(command.reply.mock.calls[0]?.arguments[0]?.content));
+  return command.showModal.mock.calls[0].arguments[0].toJSON() as APIModalInteractionResponseCallbackData;
 }
 
-function submission(customId: string, values: Record<string, string>) {
+function field(modal: APIModalInteractionResponseCallbackData, customId: string) {
+  for (const component of modal.components) {
+    if (component.type === ComponentType.Label && component.component.custom_id === customId) {
+      return { label: component.label, description: component.description, component: component.component };
+    }
+  }
+  assert.fail(`field ${customId} is missing`);
+}
+
+function submission(customId: string, values: Record<string, string>, userId = "4242") {
   const submit = fakeInteraction("modal", "submit-1", customId);
+  submit.user = { id: userId };
   submit.fields = {
-    getTextInputValue: (field: string) => {
-      if (!(field in values)) throw new Error(`missing ${field}`);
-      return values[field];
+    getTextInputValue: (name: string) => {
+      if (!(name in values)) throw new Error(`missing ${name}`);
+      return values[name];
     },
-    getStringSelectValues: (field: string) => {
-      if (!(field in values)) throw new Error(`missing ${field}`);
-      return [values[field]];
+    getStringSelectValues: (name: string) => {
+      if (!(name in values)) throw new Error(`missing ${name}`);
+      return [values[name]];
     },
   };
   return submit;
 }
 
+function result(submit: ReturnType<typeof submission>) {
+  assert.equal(submit.deferReply.mock.callCount(), 1);
+  return submit.editReply.mock.calls[0].arguments[0];
+}
+
+const weekly = { project: "5", subject: "  週次レビュー  ", schedule: "WEEKLY_1", dayOfMonth: "", hourOfDay: "9" };
+
 test("routes only its own command and components to the recurring ticket handler", () => {
-  assert.equal(recurringCommand.toJSON().name, "recurring-ticket");
+  const definition = recurringCommand.toJSON();
+  assert.equal(definition.name, "recurring-ticket");
+  assert.deepEqual(
+    definition.options?.map((option) => option.name),
+    ["add", "list"],
+  );
   assert.equal(isRecurringIssueInteraction(fakeInteraction("command", "1").asDiscordEvent()), true);
   const ticketCommand = fakeInteraction("command", "2");
   ticketCommand.commandName = "ticket";
@@ -165,32 +178,57 @@ test("routes only its own command and components to the recurring ticket handler
   assert.equal(isRecurringIssueInteraction(fakeInteraction("button", "4", "recurring-add").asDiscordEvent()), true);
 });
 
-test("registers a weekly recurring ticket from the form and shows its next creation time", async (t) => {
+test("opens one modal with the project, subject, schedule, day and time", async () => {
+  const { handle } = setup();
+  const modal = await openForm(handle);
+  assert.equal(modal.title, "定期チケットの登録");
+  assert.equal(modal.components.length, 5);
+
+  const project = field(modal, "project");
+  assert.equal(project.label, "プロジェクト");
+  assert.equal(project.component.type, ComponentType.StringSelect);
+  assert.deepEqual(
+    "options" in project.component && project.component.options.map(({ label, value }) => ({ label, value })),
+    [
+      { label: "運用 (#5)", value: "5" },
+      { label: "開発 (#6)", value: "6" },
+    ],
+  );
+  const subject = field(modal, "subject");
+  assert.equal(subject.component.type, ComponentType.TextInput);
+  assert.equal(subject.component.required, true);
+  const schedule = field(modal, "schedule");
+  assert.deepEqual("options" in schedule.component && schedule.component.options.map(({ label }) => label), [
+    "毎日",
+    "毎週月曜",
+    "毎週火曜",
+    "毎週水曜",
+    "毎週木曜",
+    "毎週金曜",
+    "毎週土曜",
+    "毎週日曜",
+    "毎月",
+  ]);
+  const day = field(modal, "dayOfMonth");
+  assert.equal(day.component.type, ComponentType.TextInput);
+  assert.equal(day.component.required, false);
+  assert.match(day.description ?? "", /月の日数を超える日は、その月の末日/);
+  const hour = field(modal, "hourOfDay");
+  assert.equal("options" in hour.component && hour.component.options.length, 24);
+  for (const component of modal.components) {
+    assert.ok(component.type === ComponentType.Label && component.label.length <= 45);
+  }
+});
+
+test("registers a weekly recurring ticket from the modal and shows its next creation time", async (t) => {
   const info = t.mock.method(logger, "info", () => {});
   const { store, handle } = setup();
-  const list = await openList(handle);
-  assert.match(text(list), /定期チケット（0\/20 件、時刻は Asia\/Tokyo）/);
-  assert.match(text(list), /登録されている定期チケットはありません。/);
-  assert.equal(selects(list).length, 0);
-
-  const modal = await openForm(handle, "WEEKLY");
-  assert.equal(modal.title, "定期チケットの登録（毎週）");
-  const fields = modal.components.map((component) =>
-    "component" in component ? { label: component.label, type: component.component.type } : undefined,
-  );
-  assert.deepEqual(fields, [
-    { label: "チケット名", type: ComponentType.TextInput },
-    { label: "曜日", type: ComponentType.StringSelect },
-    { label: "時刻", type: ComponentType.StringSelect },
-  ]);
-
-  const submit = submission(modal.custom_id, { subject: "  週次レビュー  ", dayOfWeek: "1", hourOfDay: "9" });
+  const modal = await openForm(handle);
+  const submit = submission(modal.custom_id, weekly);
   await handle(submit.asDiscordEvent());
-  assert.equal(submit.deferUpdate.mock.callCount(), 1);
-  const result = text(submit.editReply.mock.calls[0].arguments[0]);
-  assert.match(result, /定期チケット #1 を登録しました。/);
-  assert.match(result, /週次レビュー/);
-  assert.match(result, /毎週月曜 9:00 ／ 次回 2027-01-11 09:00/);
+  const reply = text(result(submit));
+  assert.match(reply, /定期チケット #1 を登録しました。/);
+  assert.match(reply, /週次レビュー\n {2}運用 ／ 毎週月曜 9:00 ／ 次回 2027-01-11 09:00/);
 
   const [row] = store.rows.values();
   assert.deepEqual(
@@ -213,44 +251,95 @@ test("registers a weekly recurring ticket from the form and shows its next creat
   );
   assert.equal(info.mock.calls.at(-1)?.arguments[1], "定期チケットを登録しました。");
 
-  const again = submission(modal.custom_id, { subject: "二重送信", dayOfWeek: "1", hourOfDay: "9" });
+  const again = submission(modal.custom_id, weekly);
   await handle(again.asDiscordEvent());
   assert.equal(again.reply.mock.calls[0].arguments[0].content, recurringMessages.invalidForm);
   assert.equal(store.rows.size, 1);
 });
 
-test("asks for a day of the month and rejects values outside 1 to 31", async () => {
+test("registers daily and monthly schedules, moving day 31 to the end of shorter months", async () => {
   const { store, handle } = setup();
-  const modal = await openForm(handle, "MONTHLY");
-  assert.equal(modal.title, "定期チケットの登録（毎月）");
+  const daily = await openForm(handle, "add-daily");
+  const dailySubmit = submission(daily.custom_id, { ...weekly, schedule: "DAILY", hourOfDay: "0" });
+  await handle(dailySubmit.asDiscordEvent());
+  assert.match(text(result(dailySubmit)), /毎日 0:00 ／ 次回 2027-01-07 00:00/);
 
-  const invalid = submission(modal.custom_id, { subject: "月次締め", dayOfMonth: "32", hourOfDay: "9" });
-  await handle(invalid.asDiscordEvent());
-  assert.equal(invalid.deferUpdate.mock.callCount(), 0);
-  assert.match(invalid.reply.mock.calls[0].arguments[0].content ?? "", /日を 1〜31 の数字で入力してください/);
-
-  const valid = submission(modal.custom_id, { subject: "月次締め", dayOfMonth: "31", hourOfDay: "0" });
-  await handle(valid.asDiscordEvent());
-  assert.match(text(valid.editReply.mock.calls[0].arguments[0]), /毎月31日 0:00 ／ 次回 2027-01-31 00:00/);
-  assert.equal(store.rows.size, 1);
+  const monthly = await openForm(handle, "add-monthly");
+  const monthlySubmit = submission(monthly.custom_id, {
+    ...weekly,
+    schedule: "MONTHLY",
+    dayOfMonth: " 31 ",
+    hourOfDay: "23",
+  });
+  await handle(monthlySubmit.asDiscordEvent());
+  assert.match(text(result(monthlySubmit)), /毎月31日 23:00 ／ 次回 2027-01-31 23:00/);
+  assert.deepEqual(
+    [...store.rows.values()].map((row) => row.recurrence),
+    [
+      { frequency: "DAILY", hourOfDay: 0, timeZone },
+      { frequency: "MONTHLY", dayOfMonth: 31, hourOfDay: 23, timeZone },
+    ],
+  );
 });
 
-test("rejects a subject with only spaces and a form missing its fields", async () => {
+test("explains each input mistake and reopens the modal with the values entered", async () => {
   const { store, handle } = setup();
-  const modal = await openForm(handle, "DAILY");
-  const blank = submission(modal.custom_id, { subject: "   ", hourOfDay: "9" });
-  await handle(blank.asDiscordEvent());
-  assert.match(blank.reply.mock.calls[0].arguments[0].content ?? "", /チケット名を 1〜255 文字/);
+  const modal = await openForm(handle);
+  const cases: [Record<string, string>, string][] = [
+    [{ ...weekly, schedule: "MONTHLY", dayOfMonth: "" }, recurringMessages.inputErrors.dayOfMonthRequired],
+    [{ ...weekly, schedule: "MONTHLY", dayOfMonth: "32" }, recurringMessages.inputErrors.dayOfMonthInvalid],
+    [{ ...weekly, dayOfMonth: "15" }, recurringMessages.inputErrors.dayOfMonthUnexpected],
+    [{ ...weekly, subject: "   " }, recurringMessages.inputErrors.subject],
+    [{ ...weekly, project: "999" }, recurringMessages.inputErrors.project],
+    [{ ...weekly, schedule: "YEARLY" }, recurringMessages.inputErrors.schedule],
+    [{ ...weekly, hourOfDay: "24" }, recurringMessages.inputErrors.hour],
+  ];
+  let retryId = "";
+  for (const [values, message] of cases) {
+    const submit = submission(modal.custom_id, values);
+    await handle(submit.asDiscordEvent());
+    const reply = result(submit);
+    assert.equal(text(reply), message);
+    retryId = buttons(reply)[0].custom_id;
+  }
+  assert.equal(store.rows.size, 0);
 
-  const missing = submission(modal.custom_id, { subject: "日次確認" });
-  await handle(missing.asDiscordEvent());
-  assert.match(missing.reply.mock.calls[0].arguments[0].content ?? "", /チケット名を 1〜255 文字/);
+  const retry = fakeInteraction("button", "retry-1", retryId);
+  await handle(retry.asDiscordEvent());
+  const reopened = retry.showModal.mock.calls[0].arguments[0].toJSON() as APIModalInteractionResponseCallbackData;
+  assert.equal(reopened.custom_id, modal.custom_id);
+  const defaults = (customId: string) => {
+    const { component } = field(reopened, customId);
+    return "options" in component
+      ? component.options.filter((option) => option.default).map((option) => option.value)
+      : [];
+  };
+  assert.deepEqual(defaults("project"), ["5"]);
+  assert.deepEqual(defaults("schedule"), ["WEEKLY_1"]);
+  assert.deepEqual(defaults("hourOfDay"), [], "an hour outside the options is not selected");
+  const subject = field(reopened, "subject").component;
+  assert.equal("value" in subject && subject.value, "  週次レビュー  ");
+
+  const corrected = submission(modal.custom_id, weekly);
+  await handle(corrected.asDiscordEvent());
+  assert.match(text(result(corrected)), /定期チケット #1 を登録しました。/);
+  const stale = fakeInteraction("button", "retry-2", retryId);
+  await handle(stale.asDiscordEvent());
+  assert.equal(stale.reply.mock.calls[0].arguments[0].content, recurringMessages.invalidForm);
+});
+
+test("treats fields missing from a submission as input mistakes", async () => {
+  const { store, handle } = setup();
+  const modal = await openForm(handle);
+  const submit = submission(modal.custom_id, { project: "5", subject: "日次確認", schedule: "DAILY" });
+  await handle(submit.asDiscordEvent());
+  assert.equal(text(result(submit)), recurringMessages.inputErrors.hour);
   assert.equal(store.rows.size, 0);
 });
 
-test("stops offering and accepting registrations at the limit", async () => {
-  const { store, loadProjects, handle } = setup();
-  const modal = await openForm(handle, "DAILY");
+test("refuses to open or accept a form at the limit", async () => {
+  const { store, handle } = setup();
+  const modal = await openForm(handle);
   for (let index = 0; index < MAX_RECURRING_ISSUES; index += 1) {
     store.add(
       {
@@ -263,21 +352,20 @@ test("stops offering and accepting registrations at the limit", async () => {
     );
   }
 
-  const submit = submission(modal.custom_id, { subject: "上限超過", hourOfDay: "9" });
+  const submit = submission(modal.custom_id, weekly);
   await handle(submit.asDiscordEvent());
-  assert.equal(text(submit.editReply.mock.calls[0].arguments[0]), recurringMessages.full(MAX_RECURRING_ISSUES));
+  assert.equal(text(result(submit)), recurringMessages.full(MAX_RECURRING_ISSUES));
   assert.equal(store.rows.size, MAX_RECURRING_ISSUES);
+
+  const command = fakeInteraction("command", "add-2", "", "add");
+  await handle(command.asDiscordEvent());
+  assert.equal(command.showModal.mock.callCount(), 0);
+  assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.full(MAX_RECURRING_ISSUES));
 
   const list = await openList(handle, "command-2");
   assert.match(text(list), /定期チケット（20\/20 件、時刻は Asia\/Tokyo）/);
   assert.equal(buttons(list).find((button) => button.label === "追加")?.disabled, true);
   assert.equal(selects(list)[0].options.length, MAX_RECURRING_ISSUES);
-  assert.ok(text(list).length <= 4000);
-
-  const add = fakeInteraction("button", "add-2", "recurring-add");
-  await handle(add.asDiscordEvent());
-  assert.equal(text(add.editReply.mock.calls[0].arguments[0]), recurringMessages.full(MAX_RECURRING_ISSUES));
-  assert.equal(loadProjects.mock.callCount(), 1, "projects are not loaded once the limit is reached");
 });
 
 test("serializes concurrent registrations so that they cannot pass the limit together", async () => {
@@ -293,42 +381,89 @@ test("serializes concurrent registrations so that they cannot pass the limit tog
       now,
     );
   }
-  const first = await openForm(handle, "DAILY");
-  const firstSubmit = submission(first.custom_id, { subject: "一件目", hourOfDay: "9" });
-  // A second form opened by another user.
-  const secondHandleList = fakeInteraction("button", "add-other", "recurring-add");
-  secondHandleList.user = { id: "5151" };
-  await handle(secondHandleList.asDiscordEvent());
-  const picker = secondHandleList.editReply.mock.calls[0].arguments[0];
-  const project = fakeInteraction("button", "project-other", buttons(picker)[0].custom_id);
-  project.user = { id: "5151" };
-  await handle(project.asDiscordEvent());
-  const frequency = fakeInteraction(
-    "button",
-    "frequency-other",
-    buttons(project.update.mock.calls[0].arguments[0])[0].custom_id,
-  );
-  frequency.user = { id: "5151" };
-  await handle(frequency.asDiscordEvent());
-  const secondSubmit = submission(frequency.showModal.mock.calls[0].arguments[0].toJSON().custom_id, {
-    subject: "二件目",
-    hourOfDay: "9",
-  });
-  secondSubmit.user = { id: "5151" };
-
-  await Promise.all([handle(firstSubmit.asDiscordEvent()), handle(secondSubmit.asDiscordEvent())]);
+  const first = submission((await openForm(handle, "add-a", "4242")).custom_id, weekly, "4242");
+  const second = submission((await openForm(handle, "add-b", "5151")).custom_id, weekly, "5151");
+  await Promise.all([handle(first.asDiscordEvent()), handle(second.asDiscordEvent())]);
   assert.equal(store.rows.size, MAX_RECURRING_ISSUES);
-  const results = [firstSubmit, secondSubmit].map((submit) => text(submit.editReply.mock.calls[0].arguments[0]));
-  assert.equal(results.filter((result) => result === recurringMessages.full(MAX_RECURRING_ISSUES)).length, 1);
+  const replies = [first, second].map((submit) => text(result(submit)));
+  assert.equal(replies.filter((reply) => reply === recurringMessages.full(MAX_RECURRING_ISSUES)).length, 1);
 });
 
-test("does not let another user submit or advance someone else's form", async () => {
-  const { handle } = setup();
-  const modal = await openForm(handle, "DAILY");
-  const submit = submission(modal.custom_id, { subject: "横取り", hourOfDay: "9" });
-  submit.user = { id: "9999" };
+test("does not let another user submit someone else's form", async () => {
+  const { store, handle } = setup();
+  const modal = await openForm(handle);
+  const submit = submission(modal.custom_id, weekly, "9999");
   await handle(submit.asDiscordEvent());
   assert.equal(submit.reply.mock.calls[0].arguments[0].content, recurringMessages.invalidForm);
+  assert.equal(store.rows.size, 0);
+});
+
+test("opens the same modal from the add button of the list", async () => {
+  const { handle } = setup();
+  const list = await openList(handle);
+  const add = fakeInteraction(
+    "button",
+    "add-button",
+    buttons(list).find((button) => button.label === "追加")?.custom_id,
+  );
+  await handle(add.asDiscordEvent());
+  const modal = add.showModal.mock.calls[0].arguments[0].toJSON() as APIModalInteractionResponseCallbackData;
+  assert.equal(modal.components.length, 5);
+});
+
+test("reuses the project list for a minute instead of loading it for every form", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const { loadProjects, handle } = setup();
+  await openForm(handle, "add-1");
+  await openForm(handle, "add-2");
+  assert.equal(loadProjects.mock.callCount(), 1);
+  t.mock.timers.tick(60_000);
+  await openForm(handle, "add-3");
+  assert.equal(loadProjects.mock.callCount(), 2);
+});
+
+test("stops waiting for Redmine after 2 seconds so that the modal still meets Discord's deadline", async (t) => {
+  t.mock.method(logger, "error", () => {});
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const { loadProjects, handle } = setup();
+  await openForm(handle, "add-1");
+
+  // A stale list is used when a fresh one is late.
+  t.mock.timers.tick(60_000);
+  loadProjects.mock.mockImplementation(() => new Promise<RedmineProject[]>(() => {}));
+  const late = fakeInteraction("command", "add-2", "", "add");
+  const handling = handle(late.asDiscordEvent());
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(2000);
+  await handling;
+  assert.equal(late.showModal.mock.callCount(), 1);
+
+  // Without any list, the user is told to try again.
+  const empty = setup();
+  empty.loadProjects.mock.mockImplementation(() => new Promise<RedmineProject[]>(() => {}));
+  const command = fakeInteraction("command", "add-3", "", "add");
+  const waiting = empty.handle(command.asDiscordEvent());
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(2000);
+  await waiting;
+  assert.equal(command.showModal.mock.callCount(), 0);
+  assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.projectListUnavailable);
+});
+
+test("explains that the form cannot list more projects than a select menu holds", async () => {
+  const many = Array.from({ length: MAX_FORM_PROJECTS + 1 }, (_, index) => ({
+    id: String(index + 1),
+    name: `P${index}`,
+  }));
+  const { handle } = setup(many);
+  const command = fakeInteraction("command", "add-1", "", "add");
+  await handle(command.asDiscordEvent());
+  assert.equal(command.showModal.mock.callCount(), 0);
+  assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.tooManyProjects(MAX_FORM_PROJECTS));
+  const exact = setup(many.slice(0, MAX_FORM_PROJECTS));
+  const modal = await openForm(exact.handle);
+  const { component } = field(modal, "project");
+  assert.equal("options" in component && component.options.length, MAX_FORM_PROJECTS);
 });
 
 test("deletes a recurring ticket after confirmation and records who deleted it", async (t) => {
