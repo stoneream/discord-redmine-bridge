@@ -41,5 +41,14 @@ jobs:
       - name: Check types
         run: mise exec -- pnpm typecheck
 
+      - name: Apply test migrations
+        run: mise run --skip-tools flyway-test
+
       - name: Test
-        run: mise exec -- pnpm test
+        run: mise run --skip-tools test
+
+      - name: Apply development migrations
+        run: mise run --skip-tools flyway-dev
+
+      - name: Generate tbls schema docs
+        run: mise run --skip-tools tbls-doc

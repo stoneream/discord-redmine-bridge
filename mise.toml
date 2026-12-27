@@ -6,4 +6,72 @@ pnpm = "12.15.0"
 dev = "mise exec -E dev -- pnpm dev"
 format = "pnpm format"
 lint = "pnpm lint"
-test = "pnpm test"
+test = "mise exec -E test -- pnpm test"
+
+[tasks.db-up]
+description = "ローカル MySQL コンテナを起動"
+run = "docker compose up -d --wait discord-redmine-bridge-mysql"
+
+[tasks.db-down]
+description = "ローカルコンテナを停止して削除"
+run = "docker compose down"
+
+[tasks.db-down-rm]
+description = "ローカルコンテナを停止し、ボリュームも削除"
+run = "docker compose down -v --remove-orphans"
+
+[tasks.flyway-dev]
+description = "開発 DB に Flyway migration を適用"
+depends = ["db-up"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --network discord-redmine-bridge-db \
+  --volume "${MISE_PROJECT_ROOT}/db/migration:/flyway/sql:ro" \
+  flyway/flyway:11.10.3-alpine \
+  "-url=jdbc:mysql://discord-redmine-bridge-mysql:3306/discord_redmine_bridge_dev?allowPublicKeyRetrieval=true&useSSL=false" \
+  -schemas=discord_redmine_bridge_dev \
+  -connectRetries=60 \
+  -user=discord_redmine_bridge_dev \
+  -password=discord_redmine_bridge_dev \
+  migrate
+'''
+
+[tasks.flyway-test]
+description = "テスト DB に Flyway migration を適用"
+depends = ["db-up"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --network discord-redmine-bridge-db \
+  --volume "${MISE_PROJECT_ROOT}/db/migration:/flyway/sql:ro" \
+  flyway/flyway:11.10.3-alpine \
+  "-url=jdbc:mysql://discord-redmine-bridge-mysql:3306/discord_redmine_bridge_test?allowPublicKeyRetrieval=true&useSSL=false" \
+  -schemas=discord_redmine_bridge_test \
+  -connectRetries=60 \
+  -user=discord_redmine_bridge_test \
+  -password=discord_redmine_bridge_test \
+  migrate
+'''
+
+[tasks.tbls-doc]
+description = "開発 DB から tbls schema docs を生成"
+depends = ["db-up"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --network discord-redmine-bridge-db \
+  --volume "${MISE_PROJECT_ROOT}:/work" \
+  --workdir /work \
+  ghcr.io/k1low/tbls:v1.95.0 \
+  doc --config /work/tbls/tbls.yml --force --rm-dist
+'''

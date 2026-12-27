@@ -1,0 +1,7 @@
+# Settings for tests against the local test database (`mise run db-up` and `mise run flyway-test`).
+[env]
+DB_HOST = "127.0.0.1"
+DB_PORT = "13306"
+DB_NAME = "discord_redmine_bridge_test"
+DB_USER = "discord_redmine_bridge_test"
+DB_PASSWORD = "discord_redmine_bridge_test"

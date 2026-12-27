@@ -1,11 +1,19 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
 import { loadConfig } from "./config.ts";
-import { logger, reportDiscordError } from "./logger.ts";
+import { logger, redactLogText, reportDiscordError } from "./logger.ts";
 import { logMessages } from "./message_const.ts";
 import { RedmineClient } from "./redmine.ts";
+import { createDatabasePool, MysqlRecurringIssueStore } from "./recurring_issue_repository.ts";
 import { command, createInteractionHandler, respondToInteractionError } from "./server/interactions.ts";
+import {
+  createRecurringIssueInteractionHandler,
+  isRecurringIssueInteraction,
+  recurringCommand,
+} from "./server/recurring_issue_interactions.ts";
+import { createRecurringIssueScheduler, logRecurringIssueEvent } from "./usecase/recurring_issue_scheduler.ts";
 
 const SECRET_PREFIX_LENGTH = 5;
+const SCHEDULER_INTERVAL_MS = 60_000;
 
 function maskSecret(secret: string) {
   const characters = [...secret];
@@ -30,6 +38,12 @@ async function start() {
       DISCORD_GUILD_ID: config.guildId,
       REDMINE_URL: config.redmineUrl.href,
       REDMINE_API_KEY: maskSecret(config.apiKey),
+      DB_HOST: config.database.host,
+      DB_PORT: config.database.port,
+      DB_NAME: config.database.database,
+      DB_USER: config.database.user,
+      DB_PASSWORD: maskSecret(config.database.password),
+      TZ: config.timeZone,
     },
     logMessages.configLoaded,
   );
@@ -39,29 +53,84 @@ async function start() {
     allowedMentions: { parse: [] },
   });
   const redmine = new RedmineClient(config.redmineUrl, config.apiKey);
+  // The pool connects on its first query, so a database outage surfaces in the schema check below.
+  const pool = createDatabasePool(config.database);
+  const store = new MysqlRecurringIssueStore(pool, (recurringIssueId, error) =>
+    logger.error({ recurringIssueId, detail: error.message }, logMessages.recurringIssueInvalid),
+  );
   const handleInteraction = createInteractionHandler({ guildId: config.guildId, redmine });
+  const handleRecurringIssue = createRecurringIssueInteractionHandler({ store, redmine, timeZone: config.timeZone });
+  const scheduler = createRecurringIssueScheduler({
+    store,
+    redmine,
+    report: (event) =>
+      logRecurringIssueEvent(
+        event,
+        { logger, redact: redactLogText, reportError: reportDiscordError },
+        {
+          created: logMessages.recurringIssueCreated,
+          rejected: logMessages.recurringIssueRejected,
+          uncertain: logMessages.recurringIssueUncertain,
+          failed: logMessages.recurringIssueFailed,
+        },
+      ),
+  });
+
+  let stopping: Promise<void> | undefined;
+  function stop(exitCode?: number) {
+    if (exitCode !== undefined) process.exitCode = exitCode;
+    // Waits for a scheduled creation in progress, so that a claimed creation time is not left without its ticket.
+    stopping ??= (async () => {
+      await scheduler.stop();
+      await client.destroy();
+      await pool.end();
+    })().catch((error) => {
+      reportDiscordError(logMessages.discordError, error);
+      process.exitCode = 1;
+    });
+    return stopping;
+  }
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      logger.info({ signal }, logMessages.shutdown);
+      void stop();
+    });
+  }
 
   client.on(Events.InteractionCreate, (interaction) => {
+    if (interaction.guildId !== config.guildId) return;
+    if (isRecurringIssueInteraction(interaction)) {
+      void handleRecurringIssue(interaction);
+      return;
+    }
     void handleInteraction(interaction).catch((error) => respondToInteractionError(interaction, error));
   });
 
   client.on(Events.Error, (error) => reportDiscordError(logMessages.discordError, error));
   client.once(Events.ClientReady, async (readyClient) => {
     try {
-      await readyClient.application.commands.create(command, config.guildId);
-      logger.info({ guildId: config.guildId }, logMessages.ready);
+      await store.verifySchema();
+    } catch (error) {
+      reportDiscordError(logMessages.databaseUnavailable, error);
+      await stop(1);
+      return;
+    }
+    try {
+      await readyClient.application.commands.set([command, recurringCommand], config.guildId);
     } catch (error) {
       reportDiscordError(logMessages.registrationFailed, error);
-      await readyClient.destroy();
-      process.exitCode = 1;
+      await stop(1);
+      return;
     }
+    scheduler.start(SCHEDULER_INTERVAL_MS);
+    logger.info({ guildId: config.guildId }, logMessages.ready);
   });
 
   try {
     await client.login(config.token);
   } catch (error) {
     reportDiscordError(logMessages.connectionFailed, error);
-    process.exitCode = 1;
+    await stop(1);
   }
 }
 

@@ -21,6 +21,13 @@ import { createTicketUseCase } from "../src/usecase/ticket.ts";
 
 const guildId = "123456789012345678";
 const baseUrl = new URL("https://redmine.example.test/work/");
+// The pool connects on its first query, which none of these tests reach.
+const databaseEnv = {
+  DB_HOST: "mysql.example.test",
+  DB_NAME: "discord_redmine_bridge",
+  DB_USER: "discord_redmine_bridge",
+  DB_PASSWORD: "db-password",
+};
 
 test("accepts a Redmine base URL over HTTP or HTTPS", () => {
   const result = spawnSync(
@@ -40,7 +47,7 @@ test("accepts a Redmine base URL over HTTP or HTTPS", () => {
     ],
     {
       cwd: new URL("../", import.meta.url),
-      env: { DISCORD_TOKEN: "test-token", DISCORD_GUILD_ID: guildId, REDMINE_API_KEY: "test-key" },
+      env: { DISCORD_TOKEN: "test-token", DISCORD_GUILD_ID: guildId, REDMINE_API_KEY: "test-key", ...databaseEnv },
       encoding: "utf8",
     },
   );
@@ -53,6 +60,7 @@ test("logs the masked Discord token and Redmine API key with the startup configu
     DISCORD_GUILD_ID: process.env.DISCORD_GUILD_ID,
     REDMINE_URL: process.env.REDMINE_URL,
     REDMINE_API_KEY: process.env.REDMINE_API_KEY,
+    ...Object.fromEntries([...Object.keys(databaseEnv), "DB_PORT"].map((key) => [key, process.env[key]])),
   };
   t.after(() => {
     for (const [key, value] of Object.entries(env)) {
@@ -73,6 +81,8 @@ test("logs the masked Discord token and Redmine API key with the startup configu
   process.env.DISCORD_GUILD_ID = guildId;
   process.env.REDMINE_URL = "https://redmine.example.test/work";
   process.env.REDMINE_API_KEY = "key34-private";
+  Object.assign(process.env, databaseEnv);
+  delete process.env.DB_PORT;
   const entry = new URL("../src/index.ts?startup-test", import.meta.url);
   await import(entry.href);
 
@@ -82,6 +92,12 @@ test("logs the masked Discord token and Redmine API key with the startup configu
       DISCORD_GUILD_ID: guildId,
       REDMINE_URL: baseUrl.href,
       REDMINE_API_KEY: "key34********",
+      DB_HOST: databaseEnv.DB_HOST,
+      DB_PORT: 3306,
+      DB_NAME: databaseEnv.DB_NAME,
+      DB_USER: databaseEnv.DB_USER,
+      DB_PASSWORD: "db-pa******",
+      TZ: Temporal.Now.timeZoneId(),
     },
     "起動設定を読み込みました。",
   ]);
@@ -125,7 +141,7 @@ test("logs Discord error details with credentials redacted", () => {
   assert.doesNotMatch(logged.stdout, /test-secret|requestBody/);
 });
 
-function discordInteraction(kind: "command" | "button" | "modal", id: string) {
+function discordInteraction(kind: "command" | "button" | "select" | "modal", id: string) {
   const interaction = {
     id,
     guildId,
@@ -134,16 +150,24 @@ function discordInteraction(kind: "command" | "button" | "modal", id: string) {
     token: "test-interaction-token",
     commandName: "ticket",
     customId: "",
+    values: [] as string[],
     deferred: false,
-    fields: { getTextInputValue: () => "" },
+    fields: {
+      getTextInputValue: (_customId: string): string => "",
+      getStringSelectValues: (_customId: string): readonly string[] => [],
+    },
     isChatInputCommand: () => kind === "command",
     isButton: () => kind === "button",
+    isStringSelectMenu: () => kind === "select",
     isModalSubmit: () => kind === "modal",
     isRepliable: () => true,
     showModal: mock.fn(async (modal: ModalBuilder) => modal.toJSON()),
     reply: mock.fn(async (response: InteractionReplyOptions) => response),
     editReply: mock.fn(async (response: InteractionEditReplyOptions) => response),
     update: mock.fn(async (response: InteractionUpdateOptions) => response),
+    deferUpdate: mock.fn(async () => {
+      interaction.deferred = true;
+    }),
     deferReply: mock.fn(async ({ flags }: InteractionReplyOptions) => {
       assert.equal(flags, MessageFlags.Ephemeral);
       interaction.deferred = true;
@@ -155,7 +179,7 @@ function discordInteraction(kind: "command" | "button" | "modal", id: string) {
 function modalSubmission(id: string, customId: string, subject = "起票テスト") {
   const submit = discordInteraction("modal", id);
   submit.customId = customId;
-  submit.fields = { getTextInputValue: () => subject };
+  submit.fields = { ...submit.fields, getTextInputValue: () => subject };
   return submit;
 }
 
@@ -215,6 +239,7 @@ test("replies through the entry point when Discord cannot display a picker or a 
     DISCORD_GUILD_ID: guildId,
     REDMINE_URL: baseUrl.href,
     REDMINE_API_KEY: "test-key",
+    ...databaseEnv,
   });
   t.mock.method(logger, "info", () => {});
   t.mock.method(logger, "error", () => {});
