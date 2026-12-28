@@ -11,6 +11,10 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
 
 export interface RecurringIssue {
   /**
+   * last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)
+   */
+  attempt_count: Generated<number>;
+  /**
    * 作成日時(UTC)
    */
   created_at: string;
@@ -52,13 +56,17 @@ export interface RecurringIssue {
    */
   last_issue_id: number | null;
   /**
-   * 処理済みの最新の作成予定日時(UTC)。登録時は登録日時
+   * 最新の作成予定日時(UTC)。登録時は登録日時。attempt_countが0なら処理済み
    */
   last_scheduled_at: string;
   /**
    * 楽観ロックバージョン
    */
   lock_version: Generated<number>;
+  /**
+   * 次に作成を試す日時(UTC)。attempt_countが0ならNULL
+   */
+  next_attempt_at: string | null;
   /**
    * RedmineプロジェクトID
    */

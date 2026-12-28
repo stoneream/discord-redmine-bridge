@@ -5,7 +5,7 @@
 | Name | Columns | Comment | Type |
 | ---- | ------- | ------- | ---- |
 | [flyway_schema_history](flyway_schema_history.md) | 10 |  | BASE TABLE |
-| [recurring_issue](recurring_issue.md) | 19 | 定期チケット | BASE TABLE |
+| [recurring_issue](recurring_issue.md) | 21 | 定期チケット | BASE TABLE |
 
 ## Relations
 
@@ -35,8 +35,10 @@ erDiagram
   bigint day_of_month "作成日(1〜31。MONTHLYのときだけ設定。月の日数を超える場合は月末日に作成)"
   bigint hour_of_day "作成時刻の時(0〜23)"
   varchar_255_ time_zone "作成日時を解釈するタイムゾーン(IANA名)"
-  datetime last_scheduled_at "処理済みの最新の作成予定日時(UTC)。登録時は登録日時"
+  datetime last_scheduled_at "最新の作成予定日時(UTC)。登録時は登録日時。attempt_countが0なら処理済み"
   bigint_unsigned last_issue_id "最後に作成したRedmineチケットID"
+  bigint attempt_count "last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)"
+  datetime next_attempt_at "次に作成を試す日時(UTC)。attempt_countが0ならNULL"
   datetime created_at "作成日時(UTC)"
   datetime updated_at "更新日時(UTC)"
   datetime deleted_at "削除日時(UTC)"

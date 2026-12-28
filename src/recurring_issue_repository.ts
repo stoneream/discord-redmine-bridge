@@ -13,10 +13,20 @@ export interface RecurringIssue {
   projectName: string;
   subject: string;
   recurrence: Recurrence;
-  /** The latest creation time already handled; the registration time until the first one passes. */
+  /** The latest creation time claimed; the registration time until the first one passes. */
   lastScheduledAt: Temporal.Instant;
   lastIssueId: number | null;
+  /** Attempts made for `lastScheduledAt`; 0 once it is handled (created, rejected or given up). */
+  attemptCount: number;
+  /** When to try `lastScheduledAt` again; null once it is handled. */
+  nextAttemptAt: Temporal.Instant | null;
   lockVersion: number;
+}
+
+export interface Attempt {
+  scheduledAt: Temporal.Instant;
+  attemptCount: number;
+  nextAttemptAt: Temporal.Instant;
 }
 
 export interface NewRecurringIssue {
@@ -33,15 +43,13 @@ export interface RecurringIssueStore {
   countActive(): Promise<number>;
   insert(input: NewRecurringIssue, actor: AuditUser, now: Temporal.Instant): Promise<number>;
   softDelete(id: number, actor: AuditUser, now: Temporal.Instant): Promise<boolean>;
-  /** Marks `scheduledAt` as handled; returns the updated row, or nothing if another update came first. */
-  claim(
-    issue: RecurringIssue,
-    scheduledAt: Temporal.Instant,
-    now: Temporal.Instant,
-  ): Promise<RecurringIssue | undefined>;
-  /** Undoes a claim so that the creation time is tried again. */
-  release(claimed: RecurringIssue, previousScheduledAt: Temporal.Instant, now: Temporal.Instant): Promise<void>;
-  recordIssue(claimed: RecurringIssue, issueId: number, now: Temporal.Instant): Promise<void>;
+  /**
+   * Records an attempt before it is made, so that a crash during it leaves the creation time to be tried again.
+   * Returns the updated row, or nothing if another update came first.
+   */
+  claim(issue: RecurringIssue, attempt: Attempt, now: Temporal.Instant): Promise<RecurringIssue | undefined>;
+  /** Marks the claimed creation time as handled, with the ticket created for it if there is one. */
+  complete(claimed: RecurringIssue, issueId: number | null, now: Temporal.Instant): Promise<void>;
 }
 
 export class RecurringIssueDataError extends Error {}
@@ -60,6 +68,8 @@ const COLUMNS = [
   "time_zone",
   "last_scheduled_at",
   "last_issue_id",
+  "attempt_count",
+  "next_attempt_at",
   "lock_version",
 ] as const;
 
@@ -107,6 +117,8 @@ function toRecurringIssue(row: Row): RecurringIssue {
     recurrence: toRecurrence(row),
     lastScheduledAt: fromDatabaseDateTime(row.last_scheduled_at),
     lastIssueId: row.last_issue_id,
+    attemptCount: row.attempt_count,
+    nextAttemptAt: row.next_attempt_at === null ? null : fromDatabaseDateTime(row.next_attempt_at),
     lockVersion: row.lock_version,
   };
 }
@@ -216,17 +228,27 @@ export class MysqlRecurringIssueStore implements RecurringIssueStore {
     return numUpdatedRows === 1n;
   }
 
-  async claim(issue: RecurringIssue, scheduledAt: Temporal.Instant, now: Temporal.Instant) {
-    const updated = await this.#updateLocked(issue, { last_scheduled_at: toDatabaseDateTime(scheduledAt) }, now);
-    if (updated) return { ...issue, lastScheduledAt: scheduledAt, lockVersion: issue.lockVersion + 1 };
+  async claim(issue: RecurringIssue, { scheduledAt, attemptCount, nextAttemptAt }: Attempt, now: Temporal.Instant) {
+    const changes = {
+      last_scheduled_at: toDatabaseDateTime(scheduledAt),
+      attempt_count: attemptCount,
+      next_attempt_at: toDatabaseDateTime(nextAttemptAt),
+    };
+    if (await this.#updateLocked(issue, changes, now)) {
+      return {
+        ...issue,
+        lastScheduledAt: scheduledAt,
+        attemptCount,
+        nextAttemptAt,
+        lockVersion: issue.lockVersion + 1,
+      };
+    }
   }
 
-  async release(claimed: RecurringIssue, previousScheduledAt: Temporal.Instant, now: Temporal.Instant) {
-    await this.#updateLocked(claimed, { last_scheduled_at: toDatabaseDateTime(previousScheduledAt) }, now);
-  }
-
-  async recordIssue(claimed: RecurringIssue, issueId: number, now: Temporal.Instant) {
-    await this.#updateLocked(claimed, { last_issue_id: issueId }, now);
+  async complete(claimed: RecurringIssue, issueId: number | null, now: Temporal.Instant) {
+    const changes: Updateable<RecurringIssueTable> = { attempt_count: 0, next_attempt_at: null };
+    if (issueId !== null) changes.last_issue_id = issueId;
+    await this.#updateLocked(claimed, changes, now);
   }
 
   async #updateLocked(issue: RecurringIssue, changes: Updateable<RecurringIssueTable>, now: Temporal.Instant) {

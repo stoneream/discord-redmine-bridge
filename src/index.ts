@@ -54,7 +54,6 @@ async function start() {
     allowedMentions: { parse: [] },
   });
   const redmine = new RedmineClient(config.redmineUrl, config.apiKey);
-  // The pool connects on its first query, so a database outage surfaces in the schema check below.
   const db = createDatabase(config.database);
   const store = new MysqlRecurringIssueStore(db, (recurringIssueId, error) =>
     logger.error({ recurringIssueId, detail: error.message }, logMessages.recurringIssueInvalid),
@@ -70,8 +69,10 @@ async function start() {
         { logger, redact: redactLogText, reportError: reportDiscordError },
         {
           created: logMessages.recurringIssueCreated,
+          found: logMessages.recurringIssueFound,
           rejected: logMessages.recurringIssueRejected,
-          uncertain: logMessages.recurringIssueUncertain,
+          retrying: logMessages.recurringIssueRetrying,
+          abandoned: logMessages.recurringIssueAbandoned,
           failed: logMessages.recurringIssueFailed,
         },
       ),
@@ -98,6 +99,16 @@ async function start() {
     });
   }
 
+  try {
+    await store.verifySchema();
+  } catch (error) {
+    reportDiscordError(logMessages.databaseUnavailable, error);
+    await stop(1);
+    return;
+  }
+  // Creating tickets needs only Redmine and the database, so it does not wait for Discord.
+  scheduler.start(SCHEDULER_INTERVAL_MS);
+
   client.on(Events.InteractionCreate, (interaction) => {
     if (interaction.guildId !== config.guildId) return;
     if (isRecurringIssueInteraction(interaction)) {
@@ -109,13 +120,7 @@ async function start() {
 
   client.on(Events.Error, (error) => reportDiscordError(logMessages.discordError, error));
   client.once(Events.ClientReady, async (readyClient) => {
-    try {
-      await store.verifySchema();
-    } catch (error) {
-      reportDiscordError(logMessages.databaseUnavailable, error);
-      await stop(1);
-      return;
-    }
+    if (stopping) return;
     try {
       await readyClient.application.commands.set([command, recurringCommand, recurringListCommand], config.guildId);
     } catch (error) {
@@ -123,10 +128,10 @@ async function start() {
       await stop(1);
       return;
     }
-    scheduler.start(SCHEDULER_INTERVAL_MS);
     logger.info({ guildId: config.guildId }, logMessages.ready);
   });
 
+  if (stopping) return;
   try {
     await client.login(config.token);
   } catch (error) {

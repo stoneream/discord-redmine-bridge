@@ -450,7 +450,25 @@ test("stops waiting for Redmine after 2 seconds so that the modal still meets Di
   t.mock.timers.tick(2000);
   await waiting;
   assert.equal(command.showModal.mock.callCount(), 0);
-  assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.projectListUnavailable);
+  assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.formUnavailable);
+});
+
+test("stops waiting for the database after 2 seconds so that the modal still meets Discord's deadline", async (t) => {
+  t.mock.method(logger, "error", () => {});
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  const { store, handle } = setup();
+  const count = t.mock.method(store, "countActive", () => new Promise<number>(() => {}));
+  const command = fakeInteraction("command", "add-1", "", recurringCommand.name);
+  const waiting = handle(command.asDiscordEvent());
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(1999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(command.reply.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  await waiting;
+  assert.equal(count.mock.callCount(), 1);
+  assert.equal(command.showModal.mock.callCount(), 0);
+  assert.equal(command.reply.mock.calls[0].arguments[0].content, recurringMessages.formUnavailable);
 });
 
 test("explains that the form cannot list more projects than a select menu holds", async () => {

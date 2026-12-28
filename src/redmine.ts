@@ -120,6 +120,33 @@ export class RedmineClient {
     return { id, url: new URL(`issues/${id}`, this.#baseUrl).href };
   }
 
+  /**
+   * The ticket this account created in the project with exactly this subject at or after `createdSince`, if any.
+   * Used before trying a creation again, since a failed request may still have created the ticket.
+   */
+  async findCreatedIssue(projectId: string, subject: string, createdSince: Temporal.Instant) {
+    const query = new URLSearchParams({
+      project_id: projectId,
+      author_id: "me",
+      status_id: "*",
+      created_on: `>=${createdSince.toString({ smallestUnit: "second", roundingMode: "floor" })}`,
+      // Redmine matches a substring; the exact subject and project are compared below.
+      subject: `~${subject}`,
+      sort: "id",
+      limit: String(PROJECT_PAGE_SIZE),
+    });
+    const data = (await this.#request(`issues.json?${query}`)) as {
+      issues?: Array<{ id?: number; subject?: string; project?: { id?: number } }>;
+    } | null;
+    if (!Array.isArray(data?.issues)) throw new RedmineError("Redmine のチケット一覧の応答が不正です。");
+    const issue = data.issues.find(
+      (candidate) =>
+        isPositiveId(candidate?.id) && candidate.subject === subject && String(candidate.project?.id) === projectId,
+    );
+    if (issue && isPositiveId(issue.id))
+      return { id: issue.id, url: new URL(`issues/${issue.id}`, this.#baseUrl).href };
+  }
+
   async #request(
     path: string,
     { body, signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS) }: { body?: object; signal?: AbortSignal } = {},

@@ -71,7 +71,7 @@ export const recurringMessages = {
   registered: (id: number, entry: string) => `定期チケット #${id} を登録しました。\n${entry}`,
   full: (max: number) => `定期チケットは ${max} 件まで登録できます。不要な定期チケットを削除してから追加してください。`,
   listUnavailable: `定期チケットを表示できませんでした。${contactAdmin}`,
-  projectListUnavailable: `プロジェクト一覧を取得できませんでした。時間をおいてから再度お試しください。${contactAdminIfPersistent}`,
+  formUnavailable: `登録フォームを表示できませんでした。時間をおいてから再度お試しください。${contactAdminIfPersistent}`,
   noProjects: `選択できるプロジェクトが存在しません。${contactAdmin}`,
   tooManyProjects: (max: number) =>
     `選択できるプロジェクトが ${max} 件を超えているため、登録フォームを表示できません。${contactAdmin}`,
@@ -96,11 +96,15 @@ export const logMessages = {
   ticketCreated: "チケットを作成しました。",
   ticketCreationFailed: "チケットの作成に失敗しました。",
   recurringOperationFailed: "定期チケットの操作中に問題が発生しました。",
+  recurringFormUnavailable: "定期チケットの登録フォームに必要な情報を取得できませんでした。",
   recurringIssueRegistered: "定期チケットを登録しました。",
   recurringIssueDeleted: "定期チケットを削除しました。",
   recurringIssueCreated: "定期チケットからチケットを作成しました。",
+  recurringIssueFound: "定期チケットのチケットが既に作成されていたため、作成済みとして記録しました。",
   recurringIssueRejected: "Redmine が定期チケットからのチケット作成を拒否しました。この回は作成しません。",
-  recurringIssueUncertain: "定期チケットからのチケット作成に失敗した可能性があります。次の確認時に再度作成します。",
+  recurringIssueRetrying:
+    "定期チケットからのチケット作成に失敗した可能性があります。作成済みか確認したうえで、あとで再度試します。",
+  recurringIssueAbandoned: "定期チケットのこの回の作成を打ち切りました。",
   recurringIssueFailed: "定期チケットの処理中に問題が発生しました。",
   recurringIssueInvalid:
     "読み取れない定期チケットがあるため、処理から除外しました。データベースの値を確認してください。",

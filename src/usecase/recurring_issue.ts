@@ -10,8 +10,8 @@ export const MAX_FORM_PROJECTS = 25;
 const FORM_LIFETIME_MS = 15 * 60 * 1000;
 const MAX_OPEN_FORMS = 1000;
 const PROJECT_CACHE_TTL_MS = 60 * 1000;
-// Discord requires the modal within 3 seconds of the interaction, so the project list is awaited only this long.
-const FORM_PROJECT_WAIT_MS = 2000;
+// Discord requires the modal within 3 seconds of the interaction, so what it needs is awaited only this long.
+const FORM_WAIT_MS = 2000;
 
 /** A schedule option value: DAILY, WEEKLY_1 (Monday) to WEEKLY_7 (Sunday), or MONTHLY. */
 export const SCHEDULES = [
@@ -75,7 +75,21 @@ type SubmitResult =
     }
   | { kind: "failed"; error: unknown };
 
-class ProjectLoadTimeout extends Error {}
+class FormDeadlineError extends Error {}
+
+/** Settles like `promise`, or rejects after `ms`; a later failure of `promise` is then ignored. */
+async function withDeadline<T>(promise: Promise<T>, ms: number, message: string) {
+  promise.catch(() => {});
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new FormDeadlineError(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function parseInteger(value: string | undefined, min: number, max: number) {
   const text = value?.trim();
@@ -155,21 +169,12 @@ export function createRecurringIssueUseCase({
   async function loadProjects(waitMs?: number) {
     if (cachedProjects && Date.now() - cachedProjects.loadedAt < PROJECT_CACHE_TTL_MS) return cachedProjects.projects;
     const loading = refreshProjects();
-    let timer: NodeJS.Timeout | undefined;
     try {
       if (waitMs === undefined) return await loading;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new ProjectLoadTimeout("Redmine のプロジェクト一覧の取得が間に合いませんでした。")),
-          waitMs,
-        );
-      });
-      return await Promise.race([loading, timeout]);
+      return await withDeadline(loading, waitMs, "Redmine のプロジェクト一覧の取得がタイムアウトしました。");
     } catch (error) {
       if (cachedProjects) return cachedProjects.projects;
       throw error;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -191,7 +196,10 @@ export function createRecurringIssueUseCase({
   async function formProjects(): Promise<FormResult> {
     let projects: RedmineProject[];
     try {
-      const [count, loaded] = await Promise.all([store.countActive(), loadProjects(FORM_PROJECT_WAIT_MS)]);
+      const [count, loaded] = await Promise.all([
+        withDeadline(store.countActive(), FORM_WAIT_MS, "登録件数の確認がタイムアウトしました。"),
+        loadProjects(FORM_WAIT_MS),
+      ]);
       if (count >= MAX_RECURRING_ISSUES) return { kind: "full" };
       projects = loaded;
     } catch (error) {

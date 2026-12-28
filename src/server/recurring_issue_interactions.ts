@@ -216,7 +216,7 @@ function formUnavailableMessage(result: Exclude<FormResult, { kind: "ready" }>) 
   if (result.kind === "empty") return recurringMessages.noProjects;
   if (result.kind === "tooManyProjects") return recurringMessages.tooManyProjects(MAX_FORM_PROJECTS);
   if (result.kind === "busy") return recurringMessages.formBusy;
-  if (result.kind === "unavailable") return recurringMessages.projectListUnavailable;
+  if (result.kind === "unavailable") return recurringMessages.formUnavailable;
   return recurringMessages.invalidForm;
 }
 
@@ -277,7 +277,8 @@ export function createRecurringIssueInteractionHandler({
     result: FormResult,
   ) {
     if (result.kind !== "ready") {
-      if (result.kind === "unavailable") reportDiscordError(logMessages.projectLoadFailed, result.error, interaction);
+      if (result.kind === "unavailable")
+        reportDiscordError(logMessages.recurringFormUnavailable, result.error, interaction);
       return replyPrivately(interaction, formUnavailableMessage(result));
     }
     return interaction.showModal(buildForm(`${FORM_PREFIX}${formId}`, result.projects, result.draft));

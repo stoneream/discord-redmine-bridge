@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mock, test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
   Client,
@@ -14,20 +14,28 @@ import {
   type ModalBuilder,
 } from "discord.js";
 import { logger } from "../src/logger.ts";
-import { ticketMessages } from "../src/message_const.ts";
+import { logMessages, ticketMessages } from "../src/message_const.ts";
 import { RedmineClient, RedmineError, type RedmineProject } from "../src/redmine.ts";
+import { MysqlRecurringIssueStore } from "../src/recurring_issue_repository.ts";
 import { command, createInteractionHandler } from "../src/server/interactions.ts";
 import { createTicketUseCase } from "../src/usecase/ticket.ts";
 
 const guildId = "123456789012345678";
 const baseUrl = new URL("https://redmine.example.test/work/");
-// The pool connects on its first query, which none of these tests reach.
+// The pool connects on its first query, which none of these tests reach: see `stubDatabase`.
 const databaseEnv = {
   DB_HOST: "mysql.example.test",
   DB_NAME: "discord_redmine_bridge",
   DB_USER: "discord_redmine_bridge",
   DB_PASSWORD: "db-password",
 };
+
+/** Lets the entry point start without a database, and keeps its scheduler from running on a real timer. */
+function stubDatabase(t: TestContext) {
+  t.mock.method(MysqlRecurringIssueStore.prototype, "verifySchema", async () => {});
+  t.mock.method(MysqlRecurringIssueStore.prototype, "listActive", async () => []);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+}
 
 test("accepts a Redmine base URL over HTTP or HTTPS", () => {
   const result = spawnSync(
@@ -69,6 +77,7 @@ test("logs the masked Discord token and Redmine API key with the startup configu
     }
   });
 
+  stubDatabase(t);
   const events: string[] = [];
   const info = t.mock.method(logger, "info", () => events.push("config"));
   t.mock.method(Client.prototype, "login", async function (this: Client) {
@@ -241,6 +250,7 @@ test("replies through the entry point when Discord cannot display a picker or a 
     REDMINE_API_KEY: "test-key",
     ...databaseEnv,
   });
+  stubDatabase(t);
   t.mock.method(logger, "info", () => {});
   t.mock.method(logger, "error", () => {});
   const login = t.mock.method(Client.prototype, "login", async () => "test-login");
@@ -966,4 +976,84 @@ test("preserves a rejected status when the validation body cannot be read", asyn
     (error) => error instanceof RedmineError && error.status === 422 && error.validationErrors === undefined,
   );
   assert.equal(request.mock.callCount(), 5);
+});
+
+test("starts creating recurring tickets before Discord is ready, and not at all without the table", async (t) => {
+  t.mock.property(process, "env", {
+    ...process.env,
+    DISCORD_TOKEN: "test-token",
+    DISCORD_GUILD_ID: guildId,
+    REDMINE_URL: baseUrl.href,
+    REDMINE_API_KEY: "test-key",
+    ...databaseEnv,
+  });
+  t.mock.method(logger, "info", () => {});
+  const error = t.mock.method(logger, "error", () => {});
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const login = t.mock.method(Client.prototype, "login", async function (this: Client) {
+    await this.destroy();
+    return "test-login";
+  });
+  const verify = t.mock.method(MysqlRecurringIssueStore.prototype, "verifySchema", async () => {});
+  const list = t.mock.method(MysqlRecurringIssueStore.prototype, "listActive", async () => []);
+
+  await import(new URL("../src/index.ts?scheduler-before-ready-test", import.meta.url).href);
+  assert.equal(login.mock.callCount(), 1);
+  assert.equal(list.mock.callCount(), 1, "the first run does not wait for Discord's ready event");
+
+  const exitCode = process.exitCode;
+  t.after(() => {
+    process.exitCode = exitCode;
+  });
+  verify.mock.mockImplementation(async () => {
+    throw new Error("Table 'recurring_issue' doesn't exist");
+  });
+  await import(new URL("../src/index.ts?missing-table-test", import.meta.url).href);
+  assert.equal(login.mock.callCount(), 1, "Discord is not contacted without the table");
+  assert.equal(list.mock.callCount(), 1);
+  assert.equal(process.exitCode, 1);
+  assert.ok(error.mock.calls.some((call) => call.arguments[1] === logMessages.databaseUnavailable));
+});
+
+test("finds a ticket this account created with exactly the subject in the project", async (t) => {
+  const requests: URL[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+    requests.push(url);
+    assert.equal(options.method, "GET");
+    return Response.json({
+      issues: [
+        { id: 90, subject: "週次レビュー（追記）", project: { id: 5 } },
+        { id: 91, subject: "週次レビュー", project: { id: 6 } },
+        { id: 92, subject: "週次レビュー", project: { id: 5 } },
+      ],
+    });
+  });
+  const redmine = new RedmineClient(baseUrl, "test-key");
+  const found = await redmine.findCreatedIssue("5", "週次レビュー", Temporal.Instant.from("2027-01-11T00:00:00.900Z"));
+  assert.deepEqual(found, { id: 92, url: new URL("issues/92", baseUrl).href });
+  const query = Object.fromEntries(requests[0].searchParams);
+  assert.equal(requests[0].pathname, "/work/issues.json");
+  assert.deepEqual(
+    { ...query, limit: undefined },
+    {
+      project_id: "5",
+      author_id: "me",
+      status_id: "*",
+      created_on: ">=2027-01-11T00:00:00Z",
+      subject: "~週次レビュー",
+      sort: "id",
+      limit: undefined,
+    },
+  );
+
+  t.mock.method(globalThis, "fetch", async () => Response.json({ issues: [] }));
+  assert.equal(
+    await redmine.findCreatedIssue("5", "週次レビュー", Temporal.Instant.from("2027-01-11T00:00:00Z")),
+    undefined,
+  );
+  t.mock.method(globalThis, "fetch", async () => Response.json({ unexpected: true }));
+  await assert.rejects(
+    redmine.findCreatedIssue("5", "週次レビュー", Temporal.Instant.from("2027-01-11T00:00:00Z")),
+    RedmineError,
+  );
 });

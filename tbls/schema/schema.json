@@ -152,13 +152,26 @@
           "name": "last_scheduled_at",
           "type": "datetime",
           "nullable": false,
-          "comment": "処理済みの最新の作成予定日時(UTC)。登録時は登録日時"
+          "comment": "最新の作成予定日時(UTC)。登録時は登録日時。attempt_countが0なら処理済み"
         },
         {
           "name": "last_issue_id",
           "type": "bigint unsigned",
           "nullable": true,
           "comment": "最後に作成したRedmineチケットID"
+        },
+        {
+          "name": "attempt_count",
+          "type": "bigint",
+          "nullable": false,
+          "default": "0",
+          "comment": "last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)"
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "datetime",
+          "nullable": true,
+          "comment": "次に作成を試す日時(UTC)。attempt_countが0ならNULL"
         },
         {
           "name": "created_at",
@@ -250,6 +263,12 @@
           ]
         },
         {
+          "name": "chk_recurring_issue_attempt",
+          "type": "CHECK",
+          "def": "CHECK ((((`attempt_count` = 0) and (`next_attempt_at` is null)) or ((`attempt_count` \u003e 0) and (`next_attempt_at` is not null))))",
+          "table": "recurring_issue"
+        },
+        {
           "name": "chk_recurring_issue_frequency",
           "type": "CHECK",
           "def": "CHECK ((((`frequency` = _utf8mb4\\'DAILY\\') and (`day_of_week` is null) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4\\'WEEKLY\\') and (`day_of_week` between 1 and 7) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4\\'MONTHLY\\') and (`day_of_week` is null) and (`day_of_month` between 1 and 31))))",
@@ -262,7 +281,7 @@
           "table": "recurring_issue"
         }
       ],
-      "def": "CREATE TABLE `recurring_issue` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `redmine_project_id` bigint unsigned NOT NULL COMMENT 'RedmineプロジェクトID',\n  `redmine_project_name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '登録時点のRedmineプロジェクト名',\n  `subject` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'チケット名',\n  `frequency` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成周期(DAILY, WEEKLY, MONTHLY)',\n  `day_of_week` bigint DEFAULT NULL COMMENT '作成曜日(1=月曜〜7=日曜。WEEKLYのときだけ設定)',\n  `day_of_month` bigint DEFAULT NULL COMMENT '作成日(1〜31。MONTHLYのときだけ設定。月の日数を超える場合は月末日に作成)',\n  `hour_of_day` bigint NOT NULL COMMENT '作成時刻の時(0〜23)',\n  `time_zone` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成日時を解釈するタイムゾーン(IANA名)',\n  `last_scheduled_at` datetime NOT NULL COMMENT '処理済みの最新の作成予定日時(UTC)。登録時は登録日時',\n  `last_issue_id` bigint unsigned DEFAULT NULL COMMENT '最後に作成したRedmineチケットID',\n  `created_at` datetime NOT NULL COMMENT '作成日時(UTC)',\n  `updated_at` datetime NOT NULL COMMENT '更新日時(UTC)',\n  `deleted_at` datetime DEFAULT NULL COMMENT '削除日時(UTC)',\n  `created_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成者(discord:\u003cDiscordユーザーID\u003e)',\n  `updated_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '更新者(discord:\u003cDiscordユーザーID\u003e, system)',\n  `deleted_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '削除者(discord:\u003cDiscordユーザーID\u003e)',\n  `deleted` bigint NOT NULL DEFAULT '0' COMMENT '論理削除フラグ(0=有効、1=無効)',\n  `lock_version` bigint NOT NULL DEFAULT '0' COMMENT '楽観ロックバージョン',\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `id` (`id`),\n  CONSTRAINT `chk_recurring_issue_frequency` CHECK ((((`frequency` = _utf8mb4'DAILY') and (`day_of_week` is null) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4'WEEKLY') and (`day_of_week` between 1 and 7) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4'MONTHLY') and (`day_of_week` is null) and (`day_of_month` between 1 and 31)))),\n  CONSTRAINT `chk_recurring_issue_hour_of_day` CHECK ((`hour_of_day` between 0 and 23))\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='定期チケット'"
+      "def": "CREATE TABLE `recurring_issue` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `redmine_project_id` bigint unsigned NOT NULL COMMENT 'RedmineプロジェクトID',\n  `redmine_project_name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '登録時点のRedmineプロジェクト名',\n  `subject` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'チケット名',\n  `frequency` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成周期(DAILY, WEEKLY, MONTHLY)',\n  `day_of_week` bigint DEFAULT NULL COMMENT '作成曜日(1=月曜〜7=日曜。WEEKLYのときだけ設定)',\n  `day_of_month` bigint DEFAULT NULL COMMENT '作成日(1〜31。MONTHLYのときだけ設定。月の日数を超える場合は月末日に作成)',\n  `hour_of_day` bigint NOT NULL COMMENT '作成時刻の時(0〜23)',\n  `time_zone` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成日時を解釈するタイムゾーン(IANA名)',\n  `last_scheduled_at` datetime NOT NULL COMMENT '最新の作成予定日時(UTC)。登録時は登録日時。attempt_countが0なら処理済み',\n  `last_issue_id` bigint unsigned DEFAULT NULL COMMENT '最後に作成したRedmineチケットID',\n  `attempt_count` bigint NOT NULL DEFAULT '0' COMMENT 'last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)',\n  `next_attempt_at` datetime DEFAULT NULL COMMENT '次に作成を試す日時(UTC)。attempt_countが0ならNULL',\n  `created_at` datetime NOT NULL COMMENT '作成日時(UTC)',\n  `updated_at` datetime NOT NULL COMMENT '更新日時(UTC)',\n  `deleted_at` datetime DEFAULT NULL COMMENT '削除日時(UTC)',\n  `created_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成者(discord:\u003cDiscordユーザーID\u003e)',\n  `updated_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '更新者(discord:\u003cDiscordユーザーID\u003e, system)',\n  `deleted_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '削除者(discord:\u003cDiscordユーザーID\u003e)',\n  `deleted` bigint NOT NULL DEFAULT '0' COMMENT '論理削除フラグ(0=有効、1=無効)',\n  `lock_version` bigint NOT NULL DEFAULT '0' COMMENT '楽観ロックバージョン',\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `id` (`id`),\n  CONSTRAINT `chk_recurring_issue_attempt` CHECK ((((`attempt_count` = 0) and (`next_attempt_at` is null)) or ((`attempt_count` \u003e 0) and (`next_attempt_at` is not null)))),\n  CONSTRAINT `chk_recurring_issue_frequency` CHECK ((((`frequency` = _utf8mb4'DAILY') and (`day_of_week` is null) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4'WEEKLY') and (`day_of_week` between 1 and 7) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4'MONTHLY') and (`day_of_week` is null) and (`day_of_month` between 1 and 31)))),\n  CONSTRAINT `chk_recurring_issue_hour_of_day` CHECK ((`hour_of_day` between 0 and 23))\n) ENGINE=InnoDB AUTO_INCREMENT=[Redacted by tbls] DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='定期チケット'"
     }
   ],
   "driver": {

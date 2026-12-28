@@ -56,6 +56,8 @@ describe("MySQL recurring issue store", {
         ...weekly,
         lastScheduledAt: "2027-01-06T03:00:00Z",
         lastIssueId: null,
+        attemptCount: 0,
+        nextAttemptAt: null,
         lockVersion: 0,
       },
     );
@@ -69,37 +71,63 @@ describe("MySQL recurring issue store", {
     assert.equal(await store.countActive(), 1);
   });
 
+  const attempt = {
+    scheduledAt: Temporal.Instant.from("2027-01-11T00:00:00Z"),
+    attemptCount: 1,
+    nextAttemptAt: Temporal.Instant.from("2027-01-11T00:01:30Z"),
+  };
+
   test("lets only one of two processes claim the same creation time", async () => {
     await store.insert(weekly, "discord:4242", registeredAt);
     const [issue] = await store.listActive();
-    const scheduledAt = Temporal.Instant.from("2027-01-11T00:00:00Z");
     const later = Temporal.Instant.from("2027-01-11T00:00:30Z");
 
-    const [first, second] = await Promise.all([
-      store.claim(issue, scheduledAt, later),
-      store.claim(issue, scheduledAt, later),
-    ]);
+    const [first, second] = await Promise.all([store.claim(issue, attempt, later), store.claim(issue, attempt, later)]);
     assert.equal([first, second].filter(Boolean).length, 1);
     const claimed = first ?? second;
     assert.ok(claimed);
     assert.equal(claimed.lockVersion, 1);
 
-    await store.recordIssue(claimed, 81, later);
+    const [pending] = await store.listActive();
+    assert.equal(pending.lastScheduledAt.toString(), "2027-01-11T00:00:00Z");
+    assert.equal(pending.attemptCount, 1);
+    assert.equal(pending.nextAttemptAt?.toString(), "2027-01-11T00:01:30Z");
+
+    await store.complete(claimed, 81, later);
     const [stored] = await store.listActive();
-    assert.equal(stored.lastScheduledAt.toString(), "2027-01-11T00:00:00Z");
     assert.equal(stored.lastIssueId, 81);
+    assert.equal(stored.attemptCount, 0);
+    assert.equal(stored.nextAttemptAt, null);
     assert.equal(stored.lockVersion, 2);
     assert.equal((await rawRow(issue.id)).updated_user, "system");
   });
 
-  test("releases a claim back to the previous creation time", async () => {
+  test("completes a creation time without a ticket and keeps the previous ticket number", async () => {
     await store.insert(weekly, "discord:4242", registeredAt);
     const [issue] = await store.listActive();
-    const claimed = await store.claim(issue, Temporal.Instant.from("2027-01-11T00:00:00Z"), registeredAt);
-    assert.ok(claimed);
-    await store.release(claimed, issue.lastScheduledAt, registeredAt);
+    const first = await store.claim(issue, attempt, registeredAt);
+    assert.ok(first);
+    await store.complete(first, 81, registeredAt);
+    const [created] = await store.listActive();
+    const second = await store.claim(
+      created,
+      { ...attempt, scheduledAt: Temporal.Instant.from("2027-01-18T00:00:00Z") },
+      registeredAt,
+    );
+    assert.ok(second);
+    await store.complete(second, null, registeredAt);
     const [stored] = await store.listActive();
-    assert.equal(stored.lastScheduledAt.toString(), issue.lastScheduledAt.toString());
+    assert.equal(stored.lastScheduledAt.toString(), "2027-01-18T00:00:00Z");
+    assert.equal(stored.lastIssueId, 81);
+    assert.equal(stored.attemptCount, 0);
+  });
+
+  test("rejects an attempt count without a next attempt time", async () => {
+    const id = await store.insert(weekly, "discord:4242", registeredAt);
+    await assert.rejects(
+      db.updateTable("recurring_issue").set({ attempt_count: 1 }).where("id", "=", id).execute(),
+      /chk_recurring_issue_attempt|CONSTRAINT/,
+    );
   });
 
   test("soft deletes a recurring ticket once and hides it from the list", async () => {
@@ -113,7 +141,7 @@ describe("MySQL recurring issue store", {
     assert.equal(row.deleted, 1);
     assert.equal(row.deleted_user, "discord:5151");
     assert.equal(row.deleted_at, "2027-01-06 03:00:00");
-    assert.equal(await store.claim(issue, Temporal.Instant.from("2027-01-11T00:00:00Z"), registeredAt), undefined);
+    assert.equal(await store.claim(issue, attempt, registeredAt), undefined);
   });
 
   test("rejects rows that contradict their frequency", async () => {

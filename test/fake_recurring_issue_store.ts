@@ -1,4 +1,5 @@
 import type {
+  Attempt,
   AuditUser,
   NewRecurringIssue,
   RecurringIssue,
@@ -23,6 +24,8 @@ export class FakeRecurringIssueStore implements RecurringIssueStore {
       id,
       lastScheduledAt,
       lastIssueId: null,
+      attemptCount: 0,
+      nextAttemptAt: null,
       lockVersion: 0,
       deleted: false,
       createdUser: "discord:1",
@@ -64,17 +67,23 @@ export class FakeRecurringIssueStore implements RecurringIssueStore {
     return true;
   }
 
-  async claim(issue: RecurringIssue, scheduledAt: Temporal.Instant) {
-    if (this.#update(issue, { lastScheduledAt: scheduledAt })) {
-      return { ...issue, lastScheduledAt: scheduledAt, lockVersion: issue.lockVersion + 1 };
+  async claim(issue: RecurringIssue, { scheduledAt, attemptCount, nextAttemptAt }: Attempt, _now?: Temporal.Instant) {
+    if (this.#update(issue, { lastScheduledAt: scheduledAt, attemptCount, nextAttemptAt })) {
+      return {
+        ...issue,
+        lastScheduledAt: scheduledAt,
+        attemptCount,
+        nextAttemptAt,
+        lockVersion: issue.lockVersion + 1,
+      };
     }
   }
 
-  async release(claimed: RecurringIssue, previousScheduledAt: Temporal.Instant) {
-    this.#update(claimed, { lastScheduledAt: previousScheduledAt });
-  }
-
-  async recordIssue(claimed: RecurringIssue, issueId: number) {
-    this.#update(claimed, { lastIssueId: issueId });
+  async complete(claimed: RecurringIssue, issueId: number | null) {
+    this.#update(claimed, {
+      attemptCount: 0,
+      nextAttemptAt: null,
+      ...(issueId === null ? {} : { lastIssueId: issueId }),
+    });
   }
 }
