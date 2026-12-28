@@ -1,9 +1,108 @@
 [tools]
 node = "26"
 pnpm = "12.15.0"
+# Markdown のリンク切れチェック
+lychee = "0.24.2"
 
 [tasks]
 dev = "mise exec -E dev -- pnpm dev"
 format = "pnpm format"
 lint = "pnpm lint"
-test = "pnpm test"
+test = "mise exec -E test -- pnpm test"
+
+[tasks.db-up]
+description = "ローカル MySQL コンテナを起動"
+run = "docker compose up -d --wait discord-redmine-bridge-mysql"
+
+[tasks.db-down]
+description = "ローカルコンテナを停止して削除"
+run = "docker compose down"
+
+[tasks.db-down-rm]
+description = "ローカルコンテナを停止し、ボリュームも削除"
+run = "docker compose down -v --remove-orphans"
+
+[tasks.flyway-dev]
+description = "開発 DB に Flyway migration を適用"
+depends = ["db-up"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --network discord-redmine-bridge-db \
+  --volume "${MISE_PROJECT_ROOT}/db/migration:/flyway/sql:ro" \
+  flyway/flyway:11.10.3-alpine \
+  "-url=jdbc:mysql://discord-redmine-bridge-mysql:3306/discord_redmine_bridge_dev?allowPublicKeyRetrieval=true&useSSL=false" \
+  -schemas=discord_redmine_bridge_dev \
+  -connectRetries=60 \
+  -user=discord_redmine_bridge_dev \
+  -password=discord_redmine_bridge_dev \
+  migrate
+'''
+
+[tasks.flyway-test]
+description = "テスト DB に Flyway migration を適用"
+depends = ["db-up"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --network discord-redmine-bridge-db \
+  --volume "${MISE_PROJECT_ROOT}/db/migration:/flyway/sql:ro" \
+  flyway/flyway:11.10.3-alpine \
+  "-url=jdbc:mysql://discord-redmine-bridge-mysql:3306/discord_redmine_bridge_test?allowPublicKeyRetrieval=true&useSSL=false" \
+  -schemas=discord_redmine_bridge_test \
+  -connectRetries=60 \
+  -user=discord_redmine_bridge_test \
+  -password=discord_redmine_bridge_test \
+  migrate
+'''
+
+[tasks.tbls-doc]
+description = "開発 DB から tbls schema docs を生成"
+depends = ["db-up"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --network discord-redmine-bridge-db \
+  --volume "${MISE_PROJECT_ROOT}:/work" \
+  --workdir /work \
+  ghcr.io/k1low/tbls:v1.95.0 \
+  doc --config /work/tbls/tbls.yml --force --rm-dist
+'''
+
+[tasks.db-codegen]
+description = "開発 DB から Kysely の型(src/db_types.ts)を生成"
+depends = ["db-up"]
+run = 'pnpm exec kysely-codegen --config-file kysely-codegen.json --url "mysql://discord_redmine_bridge_dev:discord_redmine_bridge_dev@127.0.0.1:13306/discord_redmine_bridge_dev?allowPublicKeyRetrieval=true"'
+
+[tasks.db-codegen-verify]
+description = "src/db_types.ts が開発 DB のテーブル定義と一致するか確認"
+depends = ["db-up"]
+run = 'pnpm exec kysely-codegen --config-file kysely-codegen.json --verify --url "mysql://discord_redmine_bridge_dev:discord_redmine_bridge_dev@127.0.0.1:13306/discord_redmine_bridge_dev?allowPublicKeyRetrieval=true"'
+
+[tasks.doc-install]
+description = "ドキュメント lint の依存をインストール"
+dir = "doc-lint"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.doc-lint]
+description = "Markdown を textlint でチェック(設定は doc-lint/.textlintrc.json と doc-lint/.textlintrc.readme.json)"
+dir = "doc-lint"
+run = "pnpm run lint"
+
+[tasks.doc-lint-fix]
+description = "Markdown の textlint の指摘のうち自動で直せるものを修正"
+dir = "doc-lint"
+run = "pnpm run lint:fix"
+
+[tasks.doc-link-check]
+description = "Markdown のリンク切れを lychee で確認(設定は doc-lint/lychee.toml)"
+run = "lychee --config doc-lint/lychee.toml --no-progress ."

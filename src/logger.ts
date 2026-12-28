@@ -5,7 +5,7 @@ export const logger = pino({
 });
 
 export function redactLogText(text: string, ...sensitiveValues: (string | undefined)[]) {
-  const values = [process.env.DISCORD_TOKEN, process.env.REDMINE_API_KEY, ...sensitiveValues]
+  const values = [process.env.DISCORD_TOKEN, process.env.REDMINE_API_KEY, process.env.DB_PASSWORD, ...sensitiveValues]
     .flatMap((value) => (value?.trim() ? [value.trim()] : []))
     .sort((first, second) => second.length - first.length);
   let redacted = text;

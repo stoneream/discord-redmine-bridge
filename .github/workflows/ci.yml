@@ -28,6 +28,8 @@ jobs:
 
       - name: Set up Node.js and pnpm
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: node pnpm
 
       - name: Install dependencies
         run: mise exec -- pnpm install --frozen-lockfile
@@ -41,5 +43,39 @@ jobs:
       - name: Check types
         run: mise exec -- pnpm typecheck
 
+      - name: Apply test migrations
+        run: mise run --skip-tools flyway-test
+
       - name: Test
-        run: mise exec -- pnpm test
+        run: mise run --skip-tools test
+
+      - name: Apply development migrations
+        run: mise run --skip-tools flyway-dev
+
+      - name: Verify Kysely types
+        run: mise run --skip-tools db-codegen-verify
+
+      - name: Generate tbls schema docs
+        run: mise run --skip-tools tbls-doc
+
+  docs:
+    name: Docs lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js and pnpm
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: node pnpm
+
+      - name: Install doc-lint dependencies
+        run: mise run --skip-tools doc-install
+
+      - name: Lint documents
+        run: mise run --skip-tools doc-lint

@@ -1,0 +1,7 @@
+# 依存パッケージ。`**/` はリポジトリのルートに一致しないため、ルートの node_modules を明示する
+../node_modules/**
+**/node_modules/**
+# tbls の生成物
+../tbls/schema/**
+# README は敬体のため、.textlintrc.readme.json で別に検査する（package.json の lint を参照）
+../README.md

@@ -1,2 +1,4 @@
 node_modules/
 /mise.dev.local.toml
+flyway.conf
+.lycheecache

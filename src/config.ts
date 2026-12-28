@@ -20,6 +20,25 @@ function readRedmineUrl() {
   return url;
 }
 
+const DEFAULT_DB_PORT = 3306;
+
+export function loadDatabaseConfig() {
+  const portText = process.env.DB_PORT?.trim() || String(DEFAULT_DB_PORT);
+  const port = Number(portText);
+  if (!/^\d+$/.test(portText) || port < 1 || port > 65535) {
+    throw new Error("DB_PORT に 1〜65535 のポート番号を設定してください。");
+  }
+  return {
+    host: requireEnv("DB_HOST"),
+    port,
+    database: requireEnv("DB_NAME"),
+    user: requireEnv("DB_USER"),
+    password: requireEnv("DB_PASSWORD"),
+  };
+}
+
+export type DatabaseConfig = ReturnType<typeof loadDatabaseConfig>;
+
 export function loadConfig() {
   const token = requireEnv("DISCORD_TOKEN");
   const guildId = requireEnv("DISCORD_GUILD_ID");
@@ -32,5 +51,8 @@ export function loadConfig() {
     guildId,
     redmineUrl: readRedmineUrl(),
     apiKey: requireEnv("REDMINE_API_KEY"),
+    database: loadDatabaseConfig(),
+    // Recurring tickets are scheduled in the process time zone, which the TZ environment variable sets.
+    timeZone: Temporal.Now.timeZoneId(),
   };
 }

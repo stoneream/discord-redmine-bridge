@@ -1,0 +1,296 @@
+{
+  "name": "discord_redmine_bridge_dev",
+  "tables": [
+    {
+      "name": "flyway_schema_history",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "installed_rank",
+          "type": "int",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": "varchar(50)",
+          "nullable": true
+        },
+        {
+          "name": "description",
+          "type": "varchar(200)",
+          "nullable": false
+        },
+        {
+          "name": "type",
+          "type": "varchar(20)",
+          "nullable": false
+        },
+        {
+          "name": "script",
+          "type": "varchar(1000)",
+          "nullable": false
+        },
+        {
+          "name": "checksum",
+          "type": "int",
+          "nullable": true
+        },
+        {
+          "name": "installed_by",
+          "type": "varchar(100)",
+          "nullable": false
+        },
+        {
+          "name": "installed_on",
+          "type": "timestamp",
+          "nullable": false,
+          "default": "CURRENT_TIMESTAMP",
+          "extra_def": "DEFAULT_GENERATED"
+        },
+        {
+          "name": "execution_time",
+          "type": "int",
+          "nullable": false
+        },
+        {
+          "name": "success",
+          "type": "tinyint(1)",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "flyway_schema_history_s_idx",
+          "def": "KEY flyway_schema_history_s_idx (success) USING BTREE",
+          "table": "flyway_schema_history",
+          "columns": [
+            "success"
+          ]
+        },
+        {
+          "name": "PRIMARY",
+          "def": "PRIMARY KEY (installed_rank) USING BTREE",
+          "table": "flyway_schema_history",
+          "columns": [
+            "installed_rank"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "PRIMARY",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (installed_rank)",
+          "table": "flyway_schema_history",
+          "columns": [
+            "installed_rank"
+          ]
+        }
+      ],
+      "def": "CREATE TABLE `flyway_schema_history` (\n  `installed_rank` int NOT NULL,\n  `version` varchar(50) COLLATE utf8mb4_unicode_ci DEFAULT NULL,\n  `description` varchar(200) COLLATE utf8mb4_unicode_ci NOT NULL,\n  `type` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,\n  `script` varchar(1000) COLLATE utf8mb4_unicode_ci NOT NULL,\n  `checksum` int DEFAULT NULL,\n  `installed_by` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,\n  `installed_on` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `execution_time` int NOT NULL,\n  `success` tinyint(1) NOT NULL,\n  PRIMARY KEY (`installed_rank`),\n  KEY `flyway_schema_history_s_idx` (`success`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    },
+    {
+      "name": "recurring_issue",
+      "type": "BASE TABLE",
+      "comment": "定期チケット",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "extra_def": "auto_increment"
+        },
+        {
+          "name": "redmine_project_id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "comment": "RedmineプロジェクトID"
+        },
+        {
+          "name": "redmine_project_name",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "登録時点のRedmineプロジェクト名"
+        },
+        {
+          "name": "subject",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "チケット名"
+        },
+        {
+          "name": "frequency",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "作成周期(DAILY, WEEKLY, MONTHLY)"
+        },
+        {
+          "name": "day_of_week",
+          "type": "bigint",
+          "nullable": true,
+          "comment": "作成曜日(1=月曜〜7=日曜。WEEKLYのときだけ設定)"
+        },
+        {
+          "name": "day_of_month",
+          "type": "bigint",
+          "nullable": true,
+          "comment": "作成日(1〜31。MONTHLYのときだけ設定。月の日数を超える場合は月末日に作成)"
+        },
+        {
+          "name": "hour_of_day",
+          "type": "bigint",
+          "nullable": false,
+          "comment": "作成時刻の時(0〜23)"
+        },
+        {
+          "name": "time_zone",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "作成日時を解釈するタイムゾーン(IANA名)"
+        },
+        {
+          "name": "last_scheduled_at",
+          "type": "datetime",
+          "nullable": false,
+          "comment": "最新の作成予定日時(UTC)。登録時は登録日時。attempt_countが0なら処理済み"
+        },
+        {
+          "name": "last_issue_id",
+          "type": "bigint unsigned",
+          "nullable": true,
+          "comment": "最後に作成したRedmineチケットID"
+        },
+        {
+          "name": "attempt_count",
+          "type": "bigint",
+          "nullable": false,
+          "default": "0",
+          "comment": "last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)"
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "datetime",
+          "nullable": true,
+          "comment": "次に作成を試す日時(UTC)。attempt_countが0ならNULL"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": false,
+          "comment": "作成日時(UTC)"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": false,
+          "comment": "更新日時(UTC)"
+        },
+        {
+          "name": "deleted_at",
+          "type": "datetime",
+          "nullable": true,
+          "comment": "削除日時(UTC)"
+        },
+        {
+          "name": "created_user",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "作成者(discord:\u003cDiscordユーザーID\u003e)"
+        },
+        {
+          "name": "updated_user",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "更新者(discord:\u003cDiscordユーザーID\u003e, system)"
+        },
+        {
+          "name": "deleted_user",
+          "type": "varchar(255)",
+          "nullable": false,
+          "default": "",
+          "comment": "削除者(discord:\u003cDiscordユーザーID\u003e)"
+        },
+        {
+          "name": "deleted",
+          "type": "bigint",
+          "nullable": false,
+          "default": "0",
+          "comment": "論理削除フラグ(0=有効、1=無効)"
+        },
+        {
+          "name": "lock_version",
+          "type": "bigint",
+          "nullable": false,
+          "default": "0",
+          "comment": "楽観ロックバージョン"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "PRIMARY",
+          "def": "PRIMARY KEY (id) USING BTREE",
+          "table": "recurring_issue",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "id",
+          "def": "UNIQUE KEY id (id) USING BTREE",
+          "table": "recurring_issue",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "UNIQUE",
+          "def": "UNIQUE KEY id (id)",
+          "table": "recurring_issue",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "PRIMARY",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "recurring_issue",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "chk_recurring_issue_attempt",
+          "type": "CHECK",
+          "def": "CHECK ((((`attempt_count` = 0) and (`next_attempt_at` is null)) or ((`attempt_count` \u003e 0) and (`next_attempt_at` is not null))))",
+          "table": "recurring_issue"
+        },
+        {
+          "name": "chk_recurring_issue_frequency",
+          "type": "CHECK",
+          "def": "CHECK ((((`frequency` = _utf8mb4\\'DAILY\\') and (`day_of_week` is null) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4\\'WEEKLY\\') and (`day_of_week` between 1 and 7) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4\\'MONTHLY\\') and (`day_of_week` is null) and (`day_of_month` between 1 and 31))))",
+          "table": "recurring_issue"
+        },
+        {
+          "name": "chk_recurring_issue_hour_of_day",
+          "type": "CHECK",
+          "def": "CHECK ((`hour_of_day` between 0 and 23))",
+          "table": "recurring_issue"
+        }
+      ],
+      "def": "CREATE TABLE `recurring_issue` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `redmine_project_id` bigint unsigned NOT NULL COMMENT 'RedmineプロジェクトID',\n  `redmine_project_name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '登録時点のRedmineプロジェクト名',\n  `subject` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT 'チケット名',\n  `frequency` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成周期(DAILY, WEEKLY, MONTHLY)',\n  `day_of_week` bigint DEFAULT NULL COMMENT '作成曜日(1=月曜〜7=日曜。WEEKLYのときだけ設定)',\n  `day_of_month` bigint DEFAULT NULL COMMENT '作成日(1〜31。MONTHLYのときだけ設定。月の日数を超える場合は月末日に作成)',\n  `hour_of_day` bigint NOT NULL COMMENT '作成時刻の時(0〜23)',\n  `time_zone` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成日時を解釈するタイムゾーン(IANA名)',\n  `last_scheduled_at` datetime NOT NULL COMMENT '最新の作成予定日時(UTC)。登録時は登録日時。attempt_countが0なら処理済み',\n  `last_issue_id` bigint unsigned DEFAULT NULL COMMENT '最後に作成したRedmineチケットID',\n  `attempt_count` bigint NOT NULL DEFAULT '0' COMMENT 'last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)',\n  `next_attempt_at` datetime DEFAULT NULL COMMENT '次に作成を試す日時(UTC)。attempt_countが0ならNULL',\n  `created_at` datetime NOT NULL COMMENT '作成日時(UTC)',\n  `updated_at` datetime NOT NULL COMMENT '更新日時(UTC)',\n  `deleted_at` datetime DEFAULT NULL COMMENT '削除日時(UTC)',\n  `created_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成者(discord:\u003cDiscordユーザーID\u003e)',\n  `updated_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '更新者(discord:\u003cDiscordユーザーID\u003e, system)',\n  `deleted_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '削除者(discord:\u003cDiscordユーザーID\u003e)',\n  `deleted` bigint NOT NULL DEFAULT '0' COMMENT '論理削除フラグ(0=有効、1=無効)',\n  `lock_version` bigint NOT NULL DEFAULT '0' COMMENT '楽観ロックバージョン',\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `id` (`id`),\n  CONSTRAINT `chk_recurring_issue_attempt` CHECK ((((`attempt_count` = 0) and (`next_attempt_at` is null)) or ((`attempt_count` \u003e 0) and (`next_attempt_at` is not null)))),\n  CONSTRAINT `chk_recurring_issue_frequency` CHECK ((((`frequency` = _utf8mb4'DAILY') and (`day_of_week` is null) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4'WEEKLY') and (`day_of_week` between 1 and 7) and (`day_of_month` is null)) or ((`frequency` = _utf8mb4'MONTHLY') and (`day_of_week` is null) and (`day_of_month` between 1 and 31)))),\n  CONSTRAINT `chk_recurring_issue_hour_of_day` CHECK ((`hour_of_day` between 0 and 23))\n) ENGINE=InnoDB AUTO_INCREMENT=[Redacted by tbls] DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='定期チケット'"
+    }
+  ],
+  "driver": {
+    "name": "mysql",
+    "database_version": "8.4.9",
+    "meta": {
+      "dict": {
+        "Functions": "Stored procedures and functions"
+      }
+    }
+  }
+}
