@@ -47,12 +47,6 @@ Bot はテーブルを作成しません。起動前に `db/migration/` のマ�
 | `DB_PASSWORD` | データベースのパスワード |
 | `TZ` | 定期チケットの作成時刻を解釈するタイムゾーン（例: `Asia/Tokyo`）。省略時は実行環境のタイムゾーン |
 
-### 使い方
-
-`/ticket` コマンドから、プロジェクトの選択・チケット名を入力することでチケットを作成できます。
-
-[![Discord Redmine Bridge (Usage)](https://img.youtube.com/vi/DFXAxKRgWk4/0.jpg)](https://www.youtube.com/watch?v=DFXAxKRgWk4)
-
 #### 定期チケット
 
 `/recurring-ticket` を実行するとモーダルが開き、プロジェクト・チケット名・周期・日・時刻を入力して登録できます。  
