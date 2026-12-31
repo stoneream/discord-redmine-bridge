@@ -86,6 +86,7 @@ export const dueNotificationMessages = {
   overdue: "### 期日超過",
   today: (date: string) => `### 今日（${date}）`,
   tomorrow: (date: string) => `### 明日（${date}）`,
+  later: (days: number, date: string) => `### ${days} 日後（${date}）`,
   entry: (id: number, subject: string, projectName: string, assignee: string, dueDate: string) =>
     `- [#${id}] ${subject}（${projectName}）担当: ${assignee} ／ 期日 ${dueDate}`,
   unassigned: "未割り当て",

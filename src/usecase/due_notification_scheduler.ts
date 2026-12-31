@@ -2,10 +2,10 @@ import type { DueNotification, DueNotificationStore } from "../due_notification_
 import { type DueIssueList, type RedmineClient, RedmineError } from "../redmine.ts";
 import { MAX_ATTEMPTS, retryDelay } from "./recurring_issue_scheduler.ts";
 
-/** What a notification shows: the open issues due on or before `tomorrow`, as seen on `today`. */
+/** What a notification shows: the open issues due on or before `until`, as seen on `today`. */
 export interface DueNotificationContent {
   today: Temporal.PlainDate;
-  tomorrow: Temporal.PlainDate;
+  until: Temporal.PlainDate;
   list: DueIssueList;
 }
 
@@ -52,6 +52,8 @@ interface SchedulerDependencies {
   report: (event: DueNotificationEvent) => void;
   /** The hour from which each day's notification is sent, in `timeZone`. */
   hourOfDay: number;
+  /** How many days after today the notification looks ahead: 0 for today only. */
+  daysAhead: number;
   timeZone: string;
   now?: () => Temporal.Instant;
 }
@@ -62,6 +64,7 @@ export function createDueNotificationScheduler({
   send,
   report,
   hourOfDay,
+  daysAhead,
   timeZone,
   now = Temporal.Now.instant,
 }: SchedulerDependencies) {
@@ -100,10 +103,10 @@ export function createDueNotificationScheduler({
     const claimed = await store.claim(today, current, { attemptCount, nextAttemptAt }, time);
     if (!claimed) return;
 
-    const tomorrow = today.add({ days: 1 });
+    const until = today.add({ days: daysAhead });
     let list: DueIssueList;
     try {
-      list = await redmine.listIssuesDueBy(tomorrow.toString());
+      list = await redmine.listIssuesDueBy(until.toString());
     } catch (error) {
       await retryLater(claimed, error);
       return;
@@ -116,7 +119,7 @@ export function createDueNotificationScheduler({
 
     let messageId: string;
     try {
-      messageId = await send({ today, tomorrow, list });
+      messageId = await send({ today, until, list });
     } catch (error) {
       if (isPermanentSendError(error)) {
         await store.complete(claimed, null, now());

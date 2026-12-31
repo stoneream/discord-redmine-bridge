@@ -9,12 +9,13 @@ const SUBJECT_LENGTH = 60;
 const PROJECT_LENGTH = 20;
 const ASSIGNEE_LENGTH = 20;
 
-type Section = "overdue" | "today" | "tomorrow";
-
-function sectionHeading(section: Section, { today, tomorrow }: DueNotificationContent) {
-  if (section === "overdue") return dueNotificationMessages.overdue;
-  if (section === "today") return dueNotificationMessages.today(today.toString());
-  return dueNotificationMessages.tomorrow(tomorrow.toString());
+/** The heading of the issues due on `dueDate`: overdue, today, tomorrow or a number of days later. */
+function sectionHeading(dueDate: string, today: Temporal.PlainDate) {
+  const days = today.until(Temporal.PlainDate.from(dueDate), { largestUnit: "days" }).days;
+  if (days < 0) return dueNotificationMessages.overdue;
+  if (days === 0) return dueNotificationMessages.today(dueDate);
+  if (days === 1) return dueNotificationMessages.tomorrow(dueDate);
+  return dueNotificationMessages.later(days, dueDate);
 }
 
 /** The text of a notification: its issues by section, as many as fit, and a link to the rest. */
@@ -26,12 +27,12 @@ export function dueNotificationText(content: DueNotificationContent) {
   // The longest footer, so that whatever is left over still fits after the issues.
   const footerRoom = 1 + dueNotificationMessages.more(list.totalCount, list.url).length;
   let shown = 0;
-  let section: Section | undefined;
+  let section: string | undefined;
   for (const issue of list.issues) {
-    const issueSection: Section =
-      issue.dueDate < todayText ? "overdue" : issue.dueDate === todayText ? "today" : "tomorrow";
+    // Overdue issues share one section; the others have one section per due date.
+    const issueSection = issue.dueDate < todayText ? "overdue" : issue.dueDate;
     const added: string[] = [];
-    if (issueSection !== section) added.push(sectionHeading(issueSection, content));
+    if (issueSection !== section) added.push(sectionHeading(issue.dueDate, today));
     added.push(
       dueNotificationMessages.entry(
         issue.id,

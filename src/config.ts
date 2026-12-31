@@ -41,6 +41,8 @@ export type DatabaseConfig = ReturnType<typeof loadDatabaseConfig>;
 
 const DISCORD_ID_PATTERN = /^\d{17,20}$/;
 const DEFAULT_DUE_NOTIFICATION_HOUR = 9;
+const DEFAULT_DUE_NOTIFICATION_DAYS = 3;
+const MAX_DUE_NOTIFICATION_DAYS = 30;
 
 /** The due date notification settings, or null when no channel is set and the notification is off. */
 export function loadDueNotificationConfig() {
@@ -54,7 +56,12 @@ export function loadDueNotificationConfig() {
   if (!/^\d{1,2}$/.test(hourText) || hourOfDay > 23) {
     throw new Error("DUE_NOTIFICATION_HOUR に 0〜23 の時を設定してください。");
   }
-  return { channelId, hourOfDay };
+  const daysText = process.env.DUE_NOTIFICATION_DAYS?.trim() || String(DEFAULT_DUE_NOTIFICATION_DAYS);
+  const daysAhead = Number(daysText);
+  if (!/^\d{1,2}$/.test(daysText) || daysAhead > MAX_DUE_NOTIFICATION_DAYS) {
+    throw new Error(`DUE_NOTIFICATION_DAYS に 0〜${MAX_DUE_NOTIFICATION_DAYS} の日数を設定してください。`);
+  }
+  return { channelId, hourOfDay, daysAhead };
 }
 
 export function loadConfig() {

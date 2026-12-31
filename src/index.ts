@@ -50,6 +50,7 @@ async function start() {
       TZ: config.timeZone,
       DISCORD_DUE_NOTIFICATION_CHANNEL_ID: config.dueNotification?.channelId ?? null,
       DUE_NOTIFICATION_HOUR: config.dueNotification?.hourOfDay ?? null,
+      DUE_NOTIFICATION_DAYS: config.dueNotification?.daysAhead ?? null,
     },
     logMessages.configLoaded,
   );
@@ -93,6 +94,7 @@ async function start() {
       redmine,
       send: createDueNotificationSender(client, config.guildId, dueNotification.channelId),
       hourOfDay: dueNotification.hourOfDay,
+      daysAhead: dueNotification.daysAhead,
       timeZone: config.timeZone,
       report: (event) =>
         logDueNotificationEvent(
@@ -170,7 +172,12 @@ async function start() {
       // The notification is posted to Discord, so it starts once the client is ready.
       dueNotificationScheduler.start(SCHEDULER_INTERVAL_MS);
       logger.info(
-        { channelId: dueNotification.channelId, hourOfDay: dueNotification.hourOfDay, timeZone: config.timeZone },
+        {
+          channelId: dueNotification.channelId,
+          hourOfDay: dueNotification.hourOfDay,
+          daysAhead: dueNotification.daysAhead,
+          timeZone: config.timeZone,
+        },
         logMessages.dueNotificationStarted,
       );
     }

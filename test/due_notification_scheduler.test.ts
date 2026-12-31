@@ -66,7 +66,14 @@ const dueList: DueIssueList = {
   url: "https://redmine.example.test/issues?set_filter=1",
 };
 
-function setup(start: string, { list = dueList, hourOfDay = 9 }: { list?: DueIssueList; hourOfDay?: number } = {}) {
+function setup(
+  start: string,
+  {
+    list = dueList,
+    hourOfDay = 9,
+    daysAhead = 3,
+  }: { list?: DueIssueList; hourOfDay?: number; daysAhead?: number } = {},
+) {
   const store = new FakeDueNotificationStore();
   let now = at(start);
   let nextMessageId = 500;
@@ -79,6 +86,7 @@ function setup(start: string, { list = dueList, hourOfDay = 9 }: { list?: DueIss
     send,
     report: (event) => events.push(event),
     hourOfDay,
+    daysAhead,
     timeZone,
     now: () => now,
   });
@@ -115,10 +123,10 @@ test("sends the day's notification once from the configured hour", async () => {
   setNow("2027-01-11T15:00:00");
   await scheduler.tick();
   assert.equal(send.mock.callCount(), 1);
-  assert.deepEqual(listIssuesDueBy.mock.calls[0].arguments, ["2027-01-12"], "issues due by tomorrow");
+  assert.deepEqual(listIssuesDueBy.mock.calls[0].arguments, ["2027-01-14"], "issues due within three days");
   const content = send.mock.calls[0].arguments[0];
   assert.equal(content.today.toString(), "2027-01-11");
-  assert.equal(content.tomorrow.toString(), "2027-01-12");
+  assert.equal(content.until.toString(), "2027-01-14");
   assert.equal(content.list, dueList);
   assert.deepEqual(
     { ...row("2027-01-11"), date: undefined },
@@ -152,7 +160,7 @@ test("takes the day and hour in the configured time zone", async () => {
   assert.equal(listIssuesDueBy.mock.callCount(), 0);
   setNow("2027-01-11T09:00:00");
   await scheduler.tick();
-  assert.deepEqual(listIssuesDueBy.mock.calls[0].arguments, ["2027-01-12"]);
+  assert.deepEqual(listIssuesDueBy.mock.calls[0].arguments, ["2027-01-14"]);
 });
 
 test("records a day with nothing due without posting", async () => {
@@ -170,6 +178,18 @@ test("records a day with nothing due without posting", async () => {
   );
 });
 
+test("looks ahead as many days as configured", async () => {
+  for (const [daysAhead, until] of [
+    [0, "2027-01-11"],
+    [7, "2027-01-18"],
+  ] as const) {
+    const { listIssuesDueBy, send, scheduler } = setup("2027-01-11T09:00:00", { daysAhead });
+    await scheduler.tick();
+    assert.deepEqual(listIssuesDueBy.mock.calls[0].arguments, [until]);
+    assert.equal(send.mock.calls[0].arguments[0].until.toString(), until);
+  }
+});
+
 test("lets only one of two processes send the same day", async () => {
   const first = setup("2027-01-11T09:00:00");
   const second = createDueNotificationScheduler({
@@ -178,6 +198,7 @@ test("lets only one of two processes send the same day", async () => {
     send: first.send,
     report: () => {},
     hourOfDay: 9,
+    daysAhead: 3,
     timeZone,
     now: () => at("2027-01-11T09:00:00"),
   });

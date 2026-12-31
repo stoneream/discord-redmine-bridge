@@ -15,7 +15,7 @@ const url = "https://redmine.example.test/issues?set_filter=1&f%5B%5D=status_id"
 function content(issues: DueIssue[], totalCount = issues.length): DueNotificationContent {
   return {
     today: Temporal.PlainDate.from("2027-01-11"),
-    tomorrow: Temporal.PlainDate.from("2027-01-12"),
+    until: Temporal.PlainDate.from("2027-01-14"),
     list: { issues, totalCount, url },
   };
 }
@@ -24,19 +24,21 @@ function issue(id: number, dueDate: string, overrides: Partial<DueIssue> = {}): 
   return { id, subject: `チケット ${id}`, projectName: "運用", dueDate, assigneeName: "石川", ...overrides };
 }
 
-test("groups the issues into overdue, today and tomorrow", () => {
+test("groups the issues into overdue and one section per due date", () => {
   const text = dueNotificationText(
     content([
       issue(3, "2027-01-09"),
       issue(1, "2027-01-10"),
       issue(4, "2027-01-11", { assigneeName: null }),
       issue(2, "2027-01-12", { projectName: "開発" }),
+      issue(6, "2027-01-14"),
+      issue(5, "2027-01-14"),
     ]),
   );
   assert.equal(
     text,
     [
-      "**期日が近いチケット（4 件）**",
+      "**期日が近いチケット（6 件）**",
       "### 期日超過",
       "- [#3] チケット 3（運用）担当: 石川 ／ 期日 2027-01-09",
       "- [#1] チケット 1（運用）担当: 石川 ／ 期日 2027-01-10",
@@ -44,13 +46,16 @@ test("groups the issues into overdue, today and tomorrow", () => {
       "- [#4] チケット 4（運用）担当: 未割り当て ／ 期日 2027-01-11",
       "### 明日（2027-01-12）",
       "- [#2] チケット 2（開発）担当: 石川 ／ 期日 2027-01-12",
+      "### 3 日後（2027-01-14）",
+      "- [#6] チケット 6（運用）担当: 石川 ／ 期日 2027-01-14",
+      "- [#5] チケット 5（運用）担当: 石川 ／ 期日 2027-01-14",
     ].join("\n"),
   );
 });
 
 test("leaves out sections without issues", () => {
   const text = dueNotificationText(content([issue(1, "2027-01-12")]));
-  assert.doesNotMatch(text, /期日超過|今日/);
+  assert.doesNotMatch(text, /期日超過|今日|日後/);
   assert.match(text, /### 明日（2027-01-12）/);
 });
 

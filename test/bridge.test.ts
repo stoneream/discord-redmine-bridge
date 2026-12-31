@@ -113,6 +113,7 @@ test("logs the masked Discord token and Redmine API key with the startup configu
       TZ: Temporal.Now.timeZoneId(),
       DISCORD_DUE_NOTIFICATION_CHANNEL_ID: null,
       DUE_NOTIFICATION_HOUR: null,
+      DUE_NOTIFICATION_DAYS: null,
     },
     "起動設定を読み込みました。",
   ]);
@@ -1110,10 +1111,11 @@ test("lists the open issues due by a date and links to the same list in Redmine"
   await assert.rejects(redmine.listIssuesDueBy("2027-1-12"), RedmineError);
 });
 
-test("turns the due date notification on only with a channel, at 9:00 unless an hour is set", (t) => {
+test("turns the due date notification on only with a channel, at 9:00 for three days unless set", (t) => {
   const saved = {
     DISCORD_DUE_NOTIFICATION_CHANNEL_ID: process.env.DISCORD_DUE_NOTIFICATION_CHANNEL_ID,
     DUE_NOTIFICATION_HOUR: process.env.DUE_NOTIFICATION_HOUR,
+    DUE_NOTIFICATION_DAYS: process.env.DUE_NOTIFICATION_DAYS,
   };
   t.after(() => {
     for (const [key, value] of Object.entries(saved)) {
@@ -1121,10 +1123,11 @@ test("turns the due date notification on only with a channel, at 9:00 unless an 
       else process.env[key] = value;
     }
   });
-  const load = (channelId: string | undefined, hour: string | undefined) => {
+  const load = (channelId: string | undefined, hour: string | undefined, days?: string) => {
     for (const [key, value] of [
       ["DISCORD_DUE_NOTIFICATION_CHANNEL_ID", channelId],
       ["DUE_NOTIFICATION_HOUR", hour],
+      ["DUE_NOTIFICATION_DAYS", days],
     ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -1134,14 +1137,20 @@ test("turns the due date notification on only with a channel, at 9:00 unless an 
 
   assert.equal(load(undefined, "10"), null);
   assert.equal(load("  ", undefined), null);
-  assert.deepEqual(load(" 123456789012345678 ", undefined), { channelId: "123456789012345678", hourOfDay: 9 });
-  assert.deepEqual(load("123456789012345678", "0"), { channelId: "123456789012345678", hourOfDay: 0 });
-  assert.deepEqual(load("123456789012345678", "23"), { channelId: "123456789012345678", hourOfDay: 23 });
+  const channelId = "123456789012345678";
+  assert.deepEqual(load(` ${channelId} `, undefined), { channelId, hourOfDay: 9, daysAhead: 3 });
+  assert.deepEqual(load(channelId, "0"), { channelId, hourOfDay: 0, daysAhead: 3 });
+  assert.deepEqual(load(channelId, "23"), { channelId, hourOfDay: 23, daysAhead: 3 });
+  assert.deepEqual(load(channelId, undefined, "0"), { channelId, hourOfDay: 9, daysAhead: 0 });
+  assert.deepEqual(load(channelId, undefined, " 30 "), { channelId, hourOfDay: 9, daysAhead: 30 });
   for (const hour of ["24", "-1", "9.5", "nine"]) {
-    assert.throws(() => load("123456789012345678", hour), /DUE_NOTIFICATION_HOUR/);
+    assert.throws(() => load(channelId, hour), /DUE_NOTIFICATION_HOUR/);
   }
-  for (const channelId of ["general", "1234", "#123456789012345678"]) {
-    assert.throws(() => load(channelId, undefined), /DISCORD_DUE_NOTIFICATION_CHANNEL_ID/);
+  for (const days of ["31", "-1", "1.5", "three"]) {
+    assert.throws(() => load(channelId, undefined, days), /DUE_NOTIFICATION_DAYS/);
+  }
+  for (const invalid of ["general", "1234", "#123456789012345678"]) {
+    assert.throws(() => load(invalid, undefined), /DISCORD_DUE_NOTIFICATION_CHANNEL_ID/);
   }
 });
 
