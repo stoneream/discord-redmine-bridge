@@ -35,7 +35,7 @@ function isRejection(error: unknown): error is RedmineError {
 }
 
 /** The wait after attempt `attemptCount` fails: 1, 2, 4, ... minutes, up to an hour. */
-function retryDelay(attemptCount: number) {
+export function retryDelay(attemptCount: number) {
   return Temporal.Duration.from({ minutes: Math.min(2 ** (attemptCount - 1), MAX_RETRY_DELAY_MINUTES) });
 }
 

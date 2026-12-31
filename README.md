@@ -45,7 +45,9 @@ Bot はテーブルを作成しません。起動前に `db/migration/` のマ�
 | `DB_NAME` | データベース名 |
 | `DB_USER` | データベースのユーザー名 |
 | `DB_PASSWORD` | データベースのパスワード |
-| `TZ` | 定期チケットの作成時刻を解釈するタイムゾーン（例: `Asia/Tokyo`）。省略時は実行環境のタイムゾーン |
+| `TZ` | 定期チケットの作成時刻と、期日が近いチケットの通知の時刻を解釈するタイムゾーン（例: `Asia/Tokyo`）。省略時は実行環境のタイムゾーン |
+| `DISCORD_DUE_NOTIFICATION_CHANNEL_ID` | 期日が近いチケットを通知するチャンネルの ID（任意）。省略時は通知しません |
+| `DUE_NOTIFICATION_HOUR` | 期日が近いチケットを通知する時刻の時（0〜23、任意）。省略時は `9` |
 
 ## 使い方
 
@@ -70,6 +72,15 @@ Bot はテーブルを作成しません。起動前に `db/migration/` のマ�
 - [/recurring-ticket](docs/command/recurring-ticket.md)
 - [/recurring-ticket-list](docs/command/recurring-ticket-list.md)
 - [定期チケットの作成](docs/job/recurring-issue.md)
+
+### 期日が近いチケットの通知
+
+`DISCORD_DUE_NOTIFICATION_CHANNEL_ID` を設定すると、毎日 `DUE_NOTIFICATION_HOUR` の時刻にそのチャンネルへ通知します。  
+通知には、期日を過ぎたチケットと期日が今日・明日のチケットをまとめて載せます。  
+対象は、Redmine の連携用アカウントで見える未完了のチケットです。  
+通知先のチャンネルでは、Bot に「チャンネルを見る」と「メッセージを送信」の権限を付けてください。  
+
+- [期日が近いチケットの通知](docs/job/due-notification.md)
 
 ## ドキュメント
 

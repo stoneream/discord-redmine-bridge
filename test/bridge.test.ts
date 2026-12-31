@@ -13,6 +13,8 @@ import {
   type InteractionUpdateOptions,
   type ModalBuilder,
 } from "discord.js";
+import { loadDueNotificationConfig } from "../src/config.ts";
+import { MysqlDueNotificationStore } from "../src/due_notification_repository.ts";
 import { logger } from "../src/logger.ts";
 import { logMessages, ticketMessages } from "../src/message_const.ts";
 import { RedmineClient, RedmineError, type RedmineProject } from "../src/redmine.ts";
@@ -68,6 +70,7 @@ test("logs the masked Discord token and Redmine API key with the startup configu
     DISCORD_GUILD_ID: process.env.DISCORD_GUILD_ID,
     REDMINE_URL: process.env.REDMINE_URL,
     REDMINE_API_KEY: process.env.REDMINE_API_KEY,
+    DISCORD_DUE_NOTIFICATION_CHANNEL_ID: process.env.DISCORD_DUE_NOTIFICATION_CHANNEL_ID,
     ...Object.fromEntries([...Object.keys(databaseEnv), "DB_PORT"].map((key) => [key, process.env[key]])),
   };
   t.after(() => {
@@ -92,6 +95,7 @@ test("logs the masked Discord token and Redmine API key with the startup configu
   process.env.REDMINE_API_KEY = "key34-private";
   Object.assign(process.env, databaseEnv);
   delete process.env.DB_PORT;
+  delete process.env.DISCORD_DUE_NOTIFICATION_CHANNEL_ID;
   const entry = new URL("../src/index.ts?startup-test", import.meta.url);
   await import(entry.href);
 
@@ -107,6 +111,8 @@ test("logs the masked Discord token and Redmine API key with the startup configu
       DB_USER: databaseEnv.DB_USER,
       DB_PASSWORD: "db-pa******",
       TZ: Temporal.Now.timeZoneId(),
+      DISCORD_DUE_NOTIFICATION_CHANNEL_ID: null,
+      DUE_NOTIFICATION_HOUR: null,
     },
     "起動設定を読み込みました。",
   ]);
@@ -1056,4 +1062,136 @@ test("finds a ticket this account created with exactly the subject in the projec
     redmine.findCreatedIssue("5", "週次レビュー", Temporal.Instant.from("2027-01-11T00:00:00Z")),
     RedmineError,
   );
+});
+
+test("lists the open issues due by a date and links to the same list in Redmine", async (t) => {
+  const requests: URL[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+    requests.push(url);
+    assert.equal(options.method, "GET");
+    return Response.json({
+      total_count: 150,
+      issues: [
+        {
+          id: 3,
+          subject: "請求書の送付",
+          due_date: "2027-01-10",
+          project: { id: 5, name: "経理" },
+          assigned_to: { id: 1, name: "石川" },
+        },
+        { id: 4, subject: "週次レビュー", due_date: "2027-01-12", project: { id: 6, name: "運用" } },
+        { id: 5, subject: "期日の形式が不正", due_date: "2027/01/12", project: { name: "運用" } },
+        { subject: "ID がない", due_date: "2027-01-12", project: { name: "運用" } },
+      ],
+    });
+  });
+  const redmine = new RedmineClient(baseUrl, "test-key");
+  const list = await redmine.listIssuesDueBy("2027-01-12");
+  assert.deepEqual(list.issues, [
+    { id: 3, subject: "請求書の送付", projectName: "経理", dueDate: "2027-01-10", assigneeName: "石川" },
+    { id: 4, subject: "週次レビュー", projectName: "運用", dueDate: "2027-01-12", assigneeName: null },
+  ]);
+  assert.equal(list.totalCount, 150);
+  assert.equal(requests[0].pathname, "/work/issues.json");
+  assert.deepEqual(Object.fromEntries(requests[0].searchParams), {
+    status_id: "open",
+    due_date: "<=2027-01-12",
+    sort: "due_date,id",
+    limit: "100",
+  });
+  const web = new URL(list.url);
+  assert.equal(web.pathname, "/work/issues");
+  assert.deepEqual(web.searchParams.getAll("f[]"), ["status_id", "due_date"]);
+  assert.equal(web.searchParams.get("op[due_date]"), "<=");
+  assert.equal(web.searchParams.get("v[due_date][]"), "2027-01-12");
+
+  t.mock.method(globalThis, "fetch", async () => Response.json({ issues: [] }));
+  await assert.rejects(redmine.listIssuesDueBy("2027-01-12"), RedmineError, "a page without total_count");
+  await assert.rejects(redmine.listIssuesDueBy("2027-1-12"), RedmineError);
+});
+
+test("turns the due date notification on only with a channel, at 9:00 unless an hour is set", (t) => {
+  const saved = {
+    DISCORD_DUE_NOTIFICATION_CHANNEL_ID: process.env.DISCORD_DUE_NOTIFICATION_CHANNEL_ID,
+    DUE_NOTIFICATION_HOUR: process.env.DUE_NOTIFICATION_HOUR,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const load = (channelId: string | undefined, hour: string | undefined) => {
+    for (const [key, value] of [
+      ["DISCORD_DUE_NOTIFICATION_CHANNEL_ID", channelId],
+      ["DUE_NOTIFICATION_HOUR", hour],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    return loadDueNotificationConfig();
+  };
+
+  assert.equal(load(undefined, "10"), null);
+  assert.equal(load("  ", undefined), null);
+  assert.deepEqual(load(" 123456789012345678 ", undefined), { channelId: "123456789012345678", hourOfDay: 9 });
+  assert.deepEqual(load("123456789012345678", "0"), { channelId: "123456789012345678", hourOfDay: 0 });
+  assert.deepEqual(load("123456789012345678", "23"), { channelId: "123456789012345678", hourOfDay: 23 });
+  for (const hour of ["24", "-1", "9.5", "nine"]) {
+    assert.throws(() => load("123456789012345678", hour), /DUE_NOTIFICATION_HOUR/);
+  }
+  for (const channelId of ["general", "1234", "#123456789012345678"]) {
+    assert.throws(() => load(channelId, undefined), /DISCORD_DUE_NOTIFICATION_CHANNEL_ID/);
+  }
+});
+
+test("starts the due date notification once Discord is ready, and not at all without its table", async (t) => {
+  t.mock.property(process, "env", {
+    ...process.env,
+    DISCORD_TOKEN: "test-token",
+    DISCORD_GUILD_ID: guildId,
+    REDMINE_URL: baseUrl.href,
+    REDMINE_API_KEY: "test-key",
+    DISCORD_DUE_NOTIFICATION_CHANNEL_ID: "223456789012345678",
+    DUE_NOTIFICATION_HOUR: "0",
+    ...databaseEnv,
+  });
+  stubDatabase(t);
+  const info = t.mock.method(logger, "info", () => {});
+  const error = t.mock.method(logger, "error", () => {});
+  const verify = t.mock.method(MysqlDueNotificationStore.prototype, "verifySchema", async () => {});
+  // A day already handled, so that the run ends without Redmine or Discord.
+  const find = t.mock.method(MysqlDueNotificationStore.prototype, "find", async (date: Temporal.PlainDate) => ({
+    date,
+    attemptCount: 1,
+    nextAttemptAt: null,
+    lockVersion: 1,
+  }));
+  let findsBeforeReady = -1;
+  const login = t.mock.method(Client.prototype, "login", async function (this: Client) {
+    findsBeforeReady = find.mock.callCount();
+    const readyClient = { application: { commands: { set: async () => [] } } };
+    this.emit(Events.ClientReady, readyClient as unknown as Client<true>);
+    await setImmediate();
+    await this.destroy();
+    return "test-login";
+  });
+
+  await import(new URL("../src/index.ts?due-notification-test", import.meta.url).href);
+  assert.equal(verify.mock.callCount(), 1);
+  assert.equal(findsBeforeReady, 0, "nothing is sent before Discord is ready");
+  assert.equal(find.mock.callCount(), 1);
+  assert.ok(info.mock.calls.some((call) => call.arguments[1] === logMessages.dueNotificationStarted));
+
+  const exitCode = process.exitCode;
+  t.after(() => {
+    process.exitCode = exitCode;
+  });
+  verify.mock.mockImplementation(async () => {
+    throw new Error("Table 'due_notification' doesn't exist");
+  });
+  await import(new URL("../src/index.ts?missing-due-notification-table-test", import.meta.url).href);
+  assert.equal(login.mock.callCount(), 1, "Discord is not contacted without the table");
+  assert.equal(process.exitCode, 1);
+  assert.ok(error.mock.calls.some((call) => call.arguments[1] === logMessages.dueNotificationDatabaseUnavailable));
 });

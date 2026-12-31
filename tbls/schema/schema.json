@@ -2,6 +2,162 @@
   "name": "discord_redmine_bridge_dev",
   "tables": [
     {
+      "name": "due_notification",
+      "type": "BASE TABLE",
+      "comment": "期日が近いチケットの通知。1日に1行",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "extra_def": "auto_increment"
+        },
+        {
+          "name": "notification_date",
+          "type": "date",
+          "nullable": false,
+          "comment": "通知する日(TZのタイムゾーンの日付)"
+        },
+        {
+          "name": "attempt_count",
+          "type": "bigint",
+          "nullable": false,
+          "comment": "通知を試した回数"
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "datetime",
+          "nullable": true,
+          "comment": "次に通知を試す日時(UTC)。処理済みならNULL"
+        },
+        {
+          "name": "completed_at",
+          "type": "datetime",
+          "nullable": true,
+          "comment": "処理済み(送信済み、対象なし、または打ち切り)にした日時(UTC)。処理中ならNULL"
+        },
+        {
+          "name": "message_id",
+          "type": "varchar(255)",
+          "nullable": true,
+          "comment": "送信したDiscordメッセージのID。送信していなければNULL"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "nullable": false,
+          "comment": "作成日時(UTC)"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime",
+          "nullable": false,
+          "comment": "更新日時(UTC)"
+        },
+        {
+          "name": "deleted_at",
+          "type": "datetime",
+          "nullable": true,
+          "comment": "削除日時(UTC)"
+        },
+        {
+          "name": "created_user",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "作成者(system)"
+        },
+        {
+          "name": "updated_user",
+          "type": "varchar(255)",
+          "nullable": false,
+          "comment": "更新者(system)"
+        },
+        {
+          "name": "deleted_user",
+          "type": "varchar(255)",
+          "nullable": false,
+          "default": "",
+          "comment": "削除者"
+        },
+        {
+          "name": "deleted",
+          "type": "bigint",
+          "nullable": false,
+          "default": "0",
+          "comment": "論理削除フラグ(0=有効、1=無効)"
+        },
+        {
+          "name": "lock_version",
+          "type": "bigint",
+          "nullable": false,
+          "default": "0",
+          "comment": "楽観ロックバージョン"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "PRIMARY",
+          "def": "PRIMARY KEY (id) USING BTREE",
+          "table": "due_notification",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "id",
+          "def": "UNIQUE KEY id (id) USING BTREE",
+          "table": "due_notification",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "uq_due_notification_notification_date",
+          "def": "UNIQUE KEY uq_due_notification_notification_date (notification_date) USING BTREE",
+          "table": "due_notification",
+          "columns": [
+            "notification_date"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "id",
+          "type": "UNIQUE",
+          "def": "UNIQUE KEY id (id)",
+          "table": "due_notification",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "PRIMARY",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "due_notification",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "uq_due_notification_notification_date",
+          "type": "UNIQUE",
+          "def": "UNIQUE KEY uq_due_notification_notification_date (notification_date)",
+          "table": "due_notification",
+          "columns": [
+            "notification_date"
+          ]
+        },
+        {
+          "name": "chk_due_notification_state",
+          "type": "CHECK",
+          "def": "CHECK ((((`completed_at` is null) and (`next_attempt_at` is not null)) or ((`completed_at` is not null) and (`next_attempt_at` is null))))",
+          "table": "due_notification"
+        }
+      ],
+      "def": "CREATE TABLE `due_notification` (\n  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n  `notification_date` date NOT NULL COMMENT '通知する日(TZのタイムゾーンの日付)',\n  `attempt_count` bigint NOT NULL COMMENT '通知を試した回数',\n  `next_attempt_at` datetime DEFAULT NULL COMMENT '次に通知を試す日時(UTC)。処理済みならNULL',\n  `completed_at` datetime DEFAULT NULL COMMENT '処理済み(送信済み、対象なし、または打ち切り)にした日時(UTC)。処理中ならNULL',\n  `message_id` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL COMMENT '送信したDiscordメッセージのID。送信していなければNULL',\n  `created_at` datetime NOT NULL COMMENT '作成日時(UTC)',\n  `updated_at` datetime NOT NULL COMMENT '更新日時(UTC)',\n  `deleted_at` datetime DEFAULT NULL COMMENT '削除日時(UTC)',\n  `created_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '作成者(system)',\n  `updated_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '更新者(system)',\n  `deleted_user` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '' COMMENT '削除者',\n  `deleted` bigint NOT NULL DEFAULT '0' COMMENT '論理削除フラグ(0=有効、1=無効)',\n  `lock_version` bigint NOT NULL DEFAULT '0' COMMENT '楽観ロックバージョン',\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `id` (`id`),\n  UNIQUE KEY `uq_due_notification_notification_date` (`notification_date`),\n  CONSTRAINT `chk_due_notification_state` CHECK ((((`completed_at` is null) and (`next_attempt_at` is not null)) or ((`completed_at` is not null) and (`next_attempt_at` is null))))\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='期日が近いチケットの通知。1日に1行'"
+    },
+    {
       "name": "flyway_schema_history",
       "type": "BASE TABLE",
       "columns": [

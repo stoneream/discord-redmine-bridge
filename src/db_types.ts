@@ -9,6 +9,62 @@ export type Generated<T> = T extends ColumnType<infer S, infer I, infer U>
   ? ColumnType<S, I | undefined, U>
   : ColumnType<T, T | undefined, T>;
 
+export interface DueNotification {
+  /**
+   * 通知を試した回数
+   */
+  attempt_count: number;
+  /**
+   * 処理済み(送信済み、対象なし、または打ち切り)にした日時(UTC)。処理中ならNULL
+   */
+  completed_at: string | null;
+  /**
+   * 作成日時(UTC)
+   */
+  created_at: string;
+  /**
+   * 作成者(system)
+   */
+  created_user: string;
+  /**
+   * 論理削除フラグ(0=有効、1=無効)
+   */
+  deleted: Generated<number>;
+  /**
+   * 削除日時(UTC)
+   */
+  deleted_at: string | null;
+  /**
+   * 削除者
+   */
+  deleted_user: Generated<string>;
+  id: Generated<number>;
+  /**
+   * 楽観ロックバージョン
+   */
+  lock_version: Generated<number>;
+  /**
+   * 送信したDiscordメッセージのID。送信していなければNULL
+   */
+  message_id: string | null;
+  /**
+   * 次に通知を試す日時(UTC)。処理済みならNULL
+   */
+  next_attempt_at: string | null;
+  /**
+   * 通知する日(TZのタイムゾーンの日付)
+   */
+  notification_date: string;
+  /**
+   * 更新日時(UTC)
+   */
+  updated_at: string;
+  /**
+   * 更新者(system)
+   */
+  updated_user: string;
+}
+
 export interface RecurringIssue {
   /**
    * last_scheduled_atの作成を試した回数。0は処理済み(作成済み、拒否、または打ち切り)
@@ -94,5 +150,6 @@ export interface RecurringIssue {
 }
 
 export interface DB {
+  due_notification: DueNotification;
   recurring_issue: RecurringIssue;
 }

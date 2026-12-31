@@ -81,6 +81,17 @@ export const recurringMessages = {
   operationFailed: `定期チケットを操作できませんでした。${contactAdmin}`,
 };
 
+export const dueNotificationMessages = {
+  heading: (count: number) => `**期日が近いチケット（${count} 件）**`,
+  overdue: "### 期日超過",
+  today: (date: string) => `### 今日（${date}）`,
+  tomorrow: (date: string) => `### 明日（${date}）`,
+  entry: (id: number, subject: string, projectName: string, assignee: string, dueDate: string) =>
+    `- [#${id}] ${subject}（${projectName}）担当: ${assignee} ／ 期日 ${dueDate}`,
+  unassigned: "未割り当て",
+  more: (count: number, url: string) => `ほか ${count} 件: <${url}>`,
+};
+
 export const logMessages = {
   configLoaded: "起動設定を読み込みました。",
   configLoadFailed: "設定の読み込みに失敗しました。",
@@ -91,6 +102,15 @@ export const logMessages = {
   registrationFailed: `Discord サーバーにコマンドを登録できませんでした。Bot の追加先と DISCORD_GUILD_ID の設定を確認してください。`,
   databaseUnavailable:
     "データベースの recurring_issue テーブルを読めませんでした。DB_ で始まる環境変数の設定と、Flyway のマイグレーションが適用済みかを確認してください。",
+  dueNotificationDatabaseUnavailable:
+    "データベースの due_notification テーブルを読めませんでした。Flyway のマイグレーションが適用済みかを確認してください。",
+  dueNotificationStarted: "期日が近いチケットの通知を開始しました。",
+  dueNotificationSent: "期日が近いチケットを通知しました。",
+  dueNotificationEmpty: "期日が近いチケットがないため、今日の通知は送りません。",
+  dueNotificationRetrying: "期日が近いチケットを通知できませんでした。あとで再度試します。",
+  dueNotificationAbandoned:
+    "今日の期日が近いチケットの通知を打ち切りました。通知先チャンネルと Bot の権限、Redmine への接続を確認してください。",
+  dueNotificationFailed: "期日が近いチケットの通知の処理中に問題が発生しました。",
   connectionFailed: "Discord に接続できませんでした。Bot トークンとネットワーク接続を確認してください。",
   projectLoadFailed: "プロジェクト取得に失敗しました。",
   ticketCreated: "チケットを作成しました。",

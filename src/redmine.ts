@@ -19,6 +19,36 @@ interface ProjectPage {
   }>;
 }
 
+export interface DueIssue {
+  id: number;
+  subject: string;
+  projectName: string;
+  /** YYYY-MM-DD */
+  dueDate: string;
+  assigneeName: string | null;
+}
+
+export interface DueIssueList {
+  /** The first issues in order of due date and id; fewer than `totalCount` when there are more than a page. */
+  issues: DueIssue[];
+  totalCount: number;
+  /** The same list in Redmine's web interface. */
+  url: string;
+}
+
+interface IssuePage {
+  total_count?: number;
+  issues?: Array<{
+    id?: number;
+    subject?: string;
+    due_date?: string;
+    project?: { name?: string };
+    assigned_to?: { name?: string };
+  }>;
+}
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
 export class RedmineError extends Error {
   readonly status?: number;
   readonly validationErrors?: readonly string[];
@@ -145,6 +175,58 @@ export class RedmineClient {
     );
     if (issue && isPositiveId(issue.id))
       return { id: issue.id, url: new URL(`issues/${issue.id}`, this.#baseUrl).href };
+  }
+
+  /**
+   * The open issues this account can see that are due on or before `date` (YYYY-MM-DD), earliest first.
+   * Only the first page is read: a notification shows fewer issues than a page holds, and counts the rest.
+   */
+  async listIssuesDueBy(date: string): Promise<DueIssueList> {
+    if (!DATE_PATTERN.test(date)) throw new RedmineError("期日の形式が不正です。");
+    const query = new URLSearchParams({
+      status_id: "open",
+      due_date: `<=${date}`,
+      sort: "due_date,id",
+      limit: String(PROJECT_PAGE_SIZE),
+    });
+    const page = (await this.#request(`issues.json?${query}`)) as IssuePage | null;
+    const total = page?.total_count;
+    if (!Array.isArray(page?.issues) || typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) {
+      throw new RedmineError("Redmine のチケット一覧の応答が不正です。");
+    }
+    const issues: DueIssue[] = [];
+    for (const issue of page.issues) {
+      if (
+        !isPositiveId(issue?.id) ||
+        typeof issue.subject !== "string" ||
+        typeof issue.due_date !== "string" ||
+        !DATE_PATTERN.test(issue.due_date) ||
+        typeof issue.project?.name !== "string"
+      )
+        continue;
+      const assigneeName = issue.assigned_to?.name;
+      issues.push({
+        id: issue.id,
+        subject: issue.subject,
+        projectName: issue.project.name,
+        dueDate: issue.due_date,
+        assigneeName: typeof assigneeName === "string" && assigneeName.trim() ? assigneeName : null,
+      });
+    }
+    return { issues, totalCount: Math.max(total, issues.length), url: this.#dueIssueListUrl(date) };
+  }
+
+  #dueIssueListUrl(date: string) {
+    const query = new URLSearchParams([
+      ["set_filter", "1"],
+      ["f[]", "status_id"],
+      ["op[status_id]", "o"],
+      ["f[]", "due_date"],
+      ["op[due_date]", "<="],
+      ["v[due_date][]", date],
+      ["sort", "due_date,id"],
+    ]);
+    return new URL(`issues?${query}`, this.#baseUrl).href;
   }
 
   async #request(

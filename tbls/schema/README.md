@@ -4,6 +4,7 @@
 
 | Name | Columns | Comment | Type |
 | ---- | ------- | ------- | ---- |
+| [due_notification](due_notification.md) | 14 | 期日が近いチケットの通知。1日に1行 | BASE TABLE |
 | [flyway_schema_history](flyway_schema_history.md) | 10 |  | BASE TABLE |
 | [recurring_issue](recurring_issue.md) | 21 | 定期チケット | BASE TABLE |
 
@@ -13,6 +14,22 @@
 erDiagram
 
 
+"due_notification" {
+  bigint_unsigned id PK ""
+  date notification_date "通知する日(TZのタイムゾーンの日付)"
+  bigint attempt_count "通知を試した回数"
+  datetime next_attempt_at "次に通知を試す日時(UTC)。処理済みならNULL"
+  datetime completed_at "処理済み(送信済み、対象なし、または打ち切り)にした日時(UTC)。処理中ならNULL"
+  varchar_255_ message_id "送信したDiscordメッセージのID。送信していなければNULL"
+  datetime created_at "作成日時(UTC)"
+  datetime updated_at "更新日時(UTC)"
+  datetime deleted_at "削除日時(UTC)"
+  varchar_255_ created_user "作成者(system)"
+  varchar_255_ updated_user "更新者(system)"
+  varchar_255_ deleted_user "削除者"
+  bigint deleted "論理削除フラグ(0=有効、1=無効)"
+  bigint lock_version "楽観ロックバージョン"
+}
 "flyway_schema_history" {
   int installed_rank PK ""
   varchar_50_ version ""
